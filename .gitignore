@@ -3,3 +3,31 @@
 /notebook/Model/*
 /notebook/sample-text-classification-bert/*
 /notebook/wrime-text-classification-bert/*
+
+.env
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
+
+# MyST build outputs
+_build
