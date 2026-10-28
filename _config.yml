@@ -55,4 +55,6 @@ launch_buttons:
   colab_url: "https://colab.research.google.com"
 
 repository:
-  url: "https://colab.research.google.com/github/lvzeyu/css_nlp" 
+  url: "https://github.com/lvzeyu/css_nlp"
+  branch: master
+  path_to_book: "" 
