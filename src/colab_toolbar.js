@@ -17,11 +17,17 @@
       ? editUrl.pathname.slice(prefix.length)
       : '';
     const branchEnd = source.indexOf('/');
-    const branch = source.slice(0, branchEnd);
+    // The CI checkout is detached, so MyST guesses 'main'; the real branch is master.
+    const branch = 'master';
     const file = source.slice(branchEnd + 1);
     if (!branch || !/^notebook\/[^/]+\.ipynb$/.test(file)) {
       existing?.remove();
       return;
+    }
+
+    if (editUrl.pathname !== `${prefix}master/${file}`) {
+      editUrl.pathname = `${prefix}master/${file}`;
+      editLink.href = editUrl.href;
     }
 
     const colabUrl = `https://colab.research.google.com/github/${owner}/${repository}/blob/${branch}/${file}`;
