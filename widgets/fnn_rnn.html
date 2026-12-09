@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FNNとRNNの比較</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 4px 8px; background: #fff; color: #222; font: 13px/1.35 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #999; border-radius: 5px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  svg { display: block; width: 100%; height: auto; margin: 2px 0; }
+  svg text { font-size: 13px; text-anchor: middle; fill: #222; }
+  .katex { font-size: 1.05em; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid #ddd; padding: 2px 8px; text-align: left; }
+  tbody tr { cursor: pointer; }
+  tr.cur { background: #fdf0e0; }
+</style>
+</head>
+<body>
+<div class="bar"><span>文を選ぶ</span><span id="buttons" class="bar"></span></div>
+<svg id="net" viewBox="0 0 760 304" role="img" aria-label="FNNとRNNで文をベクトルにする方法の比較"></svg>
+<table>
+  <thead><tr><th>文</th><th>FNNの入力(平均)</th><th>RNNの最後の隠れ状態</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script>
+// 説明用の小さな例(2次元)。値は学習済みのものではない。
+const E = {
+  "犬": [0.9, 0.2], "猫": [0.3, 0.9], "が": [0.1, -0.2], "を": [-0.2, 0.1],
+  "追う": [0.6, -0.5],
+};
+const SENTENCES = [
+  ["犬", "が", "猫", "を", "追う"],
+  ["猫", "が", "犬", "を", "追う"],
+];
+const Wx = [[1.0, 0.2], [-0.3, 0.8]];
+const Wh = [[0.6928, -0.4], [0.4, 0.6928]];
+const b  = [0.1, -0.1];
+
+let cur = 0;
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const mv = (M, v) => M.map(r => r[0] * v[0] + r[1] * v[1]);
+const vec = v => "[" + v.map(x => x.toFixed(2)).join(", ") + "]";
+
+const mean = words => [0, 1].map(k => words.reduce((s, w) => s + E[w][k], 0) / words.length);
+function states(words) {
+  let h = [0, 0];
+  return words.map(w => {
+    const a = mv(Wh, h), c = mv(Wx, E[w]);
+    h = [0, 1].map(k => Math.tanh(a[k] + c[k] + b[k]));
+    return h;
+  });
+}
+
+const color = v => v >= 0 ? `rgba(40,110,200,${Math.min(Math.abs(v), 1) * 0.75})` : `rgba(205,70,60,${Math.min(Math.abs(v), 1) * 0.75})`;
+const line = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#d9822b" stroke-width="2" marker-end="url(#a)"/>`;
+const box = (x, y, w, h, label, fill = "#eee", stroke = "#444") =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${stroke}"/><text x="${x + w / 2}" y="${y + h / 2 + 5}">${label}</text>`;
+const cells = (cx, y, v) => v.map((q, k) =>
+  `<rect x="${cx - 36 + k * 36}" y="${y}" width="36" height="20" fill="${color(q)}" stroke="#888"/><text x="${cx - 18 + k * 36}" y="${y + 14}" style="font-size:12px">${q.toFixed(2)}</text>`).join("");
+const math = (x, y, w, src) => `<foreignObject x="${x}" y="${y}" width="${w}" height="22"><div style="text-align:center">${tex(src)}</div></foreignObject>`;
+
+function draw() {
+  const words = SENTENCES[cur], n = words.length, hs = states(words);
+  const col = i => 130 + i * 100, last = col(n - 1);
+  let s = `<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#d9822b"/></marker></defs>`;
+  const inputs = top => words.map((w, i) =>
+    `<text x="${col(i)}" y="${top + 136}" style="font-weight:600">${w}</text>` +
+    line(col(i), top + 122, col(i), top + 106) + cells(col(i), top + 85, E[w])).join("");
+
+  // FNN:先に固定の規則(平均)でまとめてから入力する
+  s += `<text x="34" y="30" style="font-size:16px;font-weight:700">FNN</text>`;
+  s += inputs(0);
+  words.forEach((_, i) => s += line(col(i), 84, col(i), 58));
+  s += box(col(0) - 40, 34, last - col(0) + 80, 22, "平均(学習しない)", "#f3f3f3", "#888");
+  s += line(last + 42, 45, 590, 45) + cells(628, 35, mean(words)) + math(588, 8, 80, "\\bar{x}");
+  s += line(666, 45, 688, 45) + box(690, 32, 62, 26, "FNN");
+
+  s += `<line x1="0" y1="148" x2="760" y2="148" stroke="#ddd"/>`;
+
+  // RNN:順に読み込み、隠れ状態にまとめる
+  const T = 154;
+  s += `<text x="34" y="${T + 30}" style="font-size:16px;font-weight:700">RNN</text>`;
+  s += inputs(T);
+  words.forEach((_, i) => {
+    s += line(col(i), T + 84, col(i), T + 59);
+    s += box(col(i) - 30, T + 32, 60, 26, "RNN");
+    if (i) s += line(col(i - 1) + 30, T + 45, col(i) - 31, T + 45) + math(col(i) - 70, T + 18, 40, `h_{${i - 1}}`);
+  });
+  s += line(last + 30, T + 45, 590, T + 45) + cells(628, T + 35, hs[n - 1]) + math(588, T + 8, 80, `h_{${n - 1}}`);
+  s += line(666, T + 45, 688, T + 45) + box(690, T + 32, 62, 26, "出力層");
+  $("net").innerHTML = s;
+}
+
+function render() {
+  draw();
+  $("rows").innerHTML = SENTENCES.map((words, i) =>
+    `<tr data-i="${i}" class="${i === cur ? "cur" : ""}"><td>${words.join(" ")}</td><td>${vec(mean(words))}</td><td>${vec(states(words).at(-1))}</td></tr>`).join("");
+  [...$("buttons").children].forEach((btn, i) => btn.setAttribute("aria-pressed", i === cur));
+}
+
+SENTENCES.forEach((words, i) => {
+  const btn = document.createElement("button");
+  btn.textContent = words.join(" ");
+  btn.onclick = () => { cur = i; render(); };
+  $("buttons").appendChild(btn);
+});
+$("rows").onclick = e => { const tr = e.target.closest("[data-i]"); if (tr) { cur = +tr.dataset.i; render(); } };
+render();
+</script>
+</body>
+</html>

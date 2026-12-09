@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNNLM</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 4px 8px; background: #fff; color: #222; font: 13px/1.35 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #999; border-radius: 5px; background: #f5f5f5; cursor: pointer; }
+  button:hover:enabled { background: #e8e8e8; }
+  button:disabled { cursor: default; opacity: .45; }
+  svg { display: block; width: 100%; height: auto; margin: 2px 0; }
+  svg text { font-size: 13px; text-anchor: middle; fill: #222; }
+  .katex { font-size: 1.05em; }
+  .panels { display: flex; flex-wrap: wrap; gap: 8px; }
+  .panel { border: 1px solid #ddd; border-radius: 6px; padding: 5px 10px; }
+  #dist { flex: 3 1 330px; }
+  #prob { flex: 2 1 230px; }
+  .cand { display: grid; grid-template-columns: 6em 1fr 3.5em; gap: 6px; align-items: center; width: 100%;
+          border: 0; background: none; padding: 0 2px; text-align: left; line-height: 18px; font-variant-numeric: tabular-nums; }
+  .cand:disabled { opacity: 1; }
+  .cand i { display: block; height: 10px; background: #8a8a8a; border-radius: 2px; }
+  .cand.chosen { font-weight: 700; }
+  .cand.chosen i { background: #d9822b; }
+  .term { display: grid; grid-template-columns: 1fr 3.5em; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="undo">1語戻す</button>
+  <button id="sample">確率に従って次の語を選ぶ</button>
+  <button id="reset">最初から</button>
+  <span style="margin-left:auto">下の候補をクリックして文を作る</span>
+</div>
+
+<svg id="net" viewBox="0 0 760 240" role="img" aria-label="時間方向に展開したRNNLM"></svg>
+
+<div class="panels">
+  <div class="panel" id="dist"></div>
+  <div class="panel" id="prob"></div>
+</div>
+
+<script>
+// src/train_rnnlm_widget.py が書き込む学習済みの重み
+const MODEL = {"vocab":["<BOS>","私","は","映画","を","見る","。","が","好き","本","読む","音楽","聞く","コーヒー","飲む","パン","食べる","彼","彼女"],"E":[[-1.322,-1.2554,-0.5519,-1.1116],[0.2177,0.4053,-0.3091,-0.5166],[0.7648,-1.1449,0.4276,0.8572],[0.0176,0.8836,0.3859,0.1072],[-0.7893,-0.7049,-0.1028,0.3421],[0.0458,0.0908,-0.074,0.1768],[0.0,-0.0,-0.0,-0.0],[0.8193,1.6622,0.06,-0.2287],[-0.3087,0.2985,-0.29,0.2749],[-0.1572,0.1097,0.8122,-0.9816],[-0.3134,0.4694,0.1089,0.3876],[0.7477,-0.024,-0.7517,0.0352],[0.1801,0.2875,-0.2718,0.4284],[0.265,-0.8042,0.173,-0.8575],[0.0726,0.0792,0.2446,0.5542],[-0.5654,-0.0398,-0.1059,0.7525],[0.1397,0.1395,-0.2491,0.5551],[0.1901,0.6591,0.3254,0.108],[-0.5509,0.8023,-0.0215,-0.5677]],"Wx":[[0.2544,1.1142,-0.2046,-0.4447],[1.1957,0.5973,0.1106,-1.0492],[-0.1147,-0.5193,0.002,-1.3129],[-0.893,0.0378,-0.3598,-0.2268],[0.2052,-1.2044,0.2934,1.1076],[-0.4138,1.5257,1.0604,0.0181],[-1.1846,-0.588,-0.6947,-0.6111],[-0.6279,-1.0816,0.8964,-1.1975]],"Wh":[[-0.5068,0.1349,0.6159,0.2792,0.7751,-0.6507,-0.9327,0.9275],[-0.3546,0.1819,0.3604,0.6003,-0.0158,-0.9119,-0.5587,-0.0221],[0.1912,0.1932,0.8626,0.4867,-0.9865,-0.3754,0.8865,0.0945],[-0.693,-1.1102,-0.0897,-1.1625,-0.364,-0.1785,0.1493,-0.1046],[0.4162,-0.7539,0.7478,-0.6054,0.3737,-1.9274,-0.846,-0.7191],[-0.4876,-0.6585,-1.8334,0.3472,0.0615,0.0963,0.3117,-1.4352],[0.556,0.0953,-0.2563,0.7652,0.3327,-0.5204,0.3101,0.4408],[-0.0486,-1.033,0.6835,0.1823,0.6735,1.5634,-0.8696,-0.3954]],"b":[-0.2653,-0.4559,-0.4141,1.1607,-0.8708,0.5783,-1.3466,-0.8495],"Wo":[[0.2897,0.1174,-0.1079,0.0416,-0.076,0.1991,0.2904,0.162],[-0.6503,-0.8106,1.2023,1.375,-0.9089,-0.6136,1.2646,1.1522],[1.3857,1.5116,2.2226,1.8139,-1.7185,0.3462,-0.7908,-1.2765],[-0.9092,1.0974,1.0256,-0.9173,1.0663,-0.7938,-0.6699,-0.9426],[1.94,1.2631,-1.7882,1.6486,1.9963,-0.1005,-0.9226,0.4017],[-1.1008,-0.4571,-0.5576,-1.7067,-2.2433,2.4988,0.296,2.0408],[-1.6998,-1.5889,-1.1389,1.7353,-0.8472,1.603,-1.4181,-1.3394],[1.8571,1.2677,-1.8045,1.7337,1.9545,-0.1002,-0.9136,0.4043],[1.4469,1.3438,-1.4548,-1.9614,-1.7325,1.3008,-0.7603,-0.7122],[-0.4876,-1.1024,1.6398,-1.0548,0.746,-0.7116,-1.1456,-0.9741],[0.4875,-0.3392,-2.0176,-1.5542,-2.2224,-2.1188,0.9369,0.734],[-0.7168,-0.4425,0.6905,-1.1747,0.8243,-0.7901,-1.2454,0.1497],[-0.4754,-0.2004,-0.3386,-1.3178,1.0006,2.3849,2.059,-2.0057],[-1.1238,0.5159,-0.0974,-1.4173,1.0649,-1.0161,-1.3033,1.108],[1.4236,-0.3611,-1.3172,-0.4286,1.2647,-2.1791,2.363,-1.6051],[-0.6801,0.0274,0.8062,-1.0338,0.8819,-0.748,-0.9164,-0.1535],[-0.5124,-0.9829,-0.9236,0.364,2.0259,1.5342,0.9941,2.399],[-0.6794,-0.8136,1.1779,1.4179,-0.9146,-0.6238,1.2115,1.1504],[-0.7605,-0.7558,1.1303,1.4622,-0.9408,-0.6443,1.1757,1.1583]],"bo":[-0.656,0.2779,0.3235,0.1589,0.512,-0.5572,0.0734,0.5438,0.2079,0.068,-0.4427,0.3453,-0.3712,0.2873,-0.8712,0.1629,-0.5514,0.2698,0.2419]};
+
+const { vocab, E, Wx, Wh, b, Wo, bo } = MODEL;
+const END = "。", STEPS = 6, TOP = 6;
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const mv = (M, v) => M.map(r => r.reduce((s, x, j) => s + x * v[j], 0));
+const name = w => w === "<BOS>" ? "文頭" : w;
+
+let words = ["<BOS>"], sel = 0;
+
+// 各時刻の x_t, h_t, 次の単語の確率分布
+function forward() {
+  let h = Array(b.length).fill(0);
+  return words.filter(w => w !== END).map(w => {
+    const x = E[vocab.indexOf(w)];
+    const a = mv(Wh, h), c = mv(Wx, x);
+    h = h.map((_, k) => Math.tanh(a[k] + c[k] + b[k]));
+    const score = mv(Wo, h).map((v, k) => v + bo[k]);
+    const m = Math.max(...score), e = score.map(v => Math.exp(v - m)), z = e.reduce((s, v) => s + v);
+    return { w, x, h, p: e.map(v => v / z) };
+  });
+}
+
+const color = v => v >= 0 ? `rgba(40,110,200,${Math.min(Math.abs(v), 1) * 0.85})` : `rgba(205,70,60,${Math.min(Math.abs(v), 1) * 0.85})`;
+const arrow = (x1, y1, x2, y2, on) =>
+  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${on ? "#d9822b" : "#bbb"}" stroke-width="${on ? 2.5 : 1.2}" marker-end="url(#${on ? "on" : "off"})"/>`;
+const marker = (id, c) =>
+  `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`;
+const box = (cx, y, label, fill, stroke, width) =>
+  `<rect x="${cx - 44}" y="${y}" width="88" height="22" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="${width}"/><text x="${cx}" y="${y + 16}">${label}</text>`;
+// ベクトルは色の並びで表す
+const strip = (cx, y, v) => v.map((q, k) =>
+  `<rect x="${cx - 44 + k * 88 / v.length}" y="${y}" width="${88 / v.length}" height="12" fill="${color(q)}" stroke="#999" stroke-width=".7"><title>${q.toFixed(2)}</title></rect>`).join("");
+
+function draw(steps) {
+  let s = `<defs>${marker("on", "#d9822b")}${marker("off", "#bbb")}</defs>`;
+  for (let i = 0; i < STEPS; i++) {
+    const cx = 80 + i * 126, st = steps[i], on = !!st, cur = i === sel;
+    s += `<g data-i="${i}" style="cursor:${on ? "pointer" : "default"}">`;
+    // 上:この時刻で最も確率が高い語
+    if (on) {
+      const k = st.p.indexOf(Math.max(...st.p));
+      s += `<text x="${cx}" y="12" style="fill:#666">${name(vocab[k])} ${st.p[k].toFixed(2)}</text>`;
+    }
+    s += arrow(cx, 30, cx, 17, on);
+    s += box(cx, 31, "Softmax", "#eee", "#666", 1);
+    s += arrow(cx, 66, cx, 55, on);
+    s += box(cx, 67, "Affine", "#eee", "#666", 1);
+    s += arrow(cx, 108, cx, 91, on);
+    s += box(cx, 110, "RNN", cur ? "#fdf0e0" : "#eee", cur ? "#d9822b" : "#222", cur ? 3 : 1.2);
+    s += arrow(cx, 150, cx, 134, on);
+    if (on) s += strip(cx, 152, st.x);
+    s += arrow(cx, 180, cx, 166, on);
+    s += box(cx, 182, "Embedding", "#e8f1e4", "#6a8f5f", 1);
+    s += arrow(cx, 218, cx, 206, on);
+    s += `<text x="${cx}" y="234" style="font-weight:600">${on ? name(st.w) : "…"}</text></g>`;
+    if (i) s += arrow(cx - 81, 121, cx - 46, 121, on);
+    // 隠れ状態 h_t(Affine と次の時刻へ送られる)
+    if (on) s += strip(cx, 93, st.h);
+  }
+  for (const [label, y] of [["h_t", 89], ["x_t", 148]])
+    s += `<foreignObject x="2" y="${y}" width="32" height="22"><div style="text-align:right">${tex(label)}</div></foreignObject>`;
+  $("net").innerHTML = s;
+}
+
+function render() {
+  const steps = forward(), st = steps[sel], next = words[sel + 1];
+  draw(steps);
+
+  // 選択した時刻の確率分布(上位の語と、実際に選んだ語)
+  const order = vocab.map((_, k) => k).filter(k => vocab[k] !== "<BOS>").sort((i, j) => st.p[j] - st.p[i]);
+  const shown = order.slice(0, TOP);
+  if (next && !shown.includes(vocab.indexOf(next))) shown[TOP - 1] = vocab.indexOf(next);
+  const context = words.slice(1, sel + 1).join("");
+  const formula = sel === 0 ? "P(w_1)" : sel === 1 ? "P(w_2 \\mid w_1)" : `P(w_{${sel + 1}} \\mid w_1, \\ldots, w_{${sel}})`;
+  $("dist").innerHTML = `<div><b>次の語の確率</b> ${tex(formula)}:「${context || "文頭"}」の次</div>` +
+    shown.map(k => `<button class="cand${vocab[k] === next ? " chosen" : ""}" data-k="${k}"><span>${name(vocab[k])}</span><span><i style="width:${st.p[k] * 100}%"></i></span><span>${st.p[k].toFixed(3)}</span></button>`).join("");
+
+  // 文の確率 = 条件付き確率の積
+  let total = 1;
+  const terms = words.slice(1).map((w, i) => {
+    const p = steps[i].p[vocab.indexOf(w)];
+    total *= p;
+    return `<div class="term"><span>「${words.slice(1, i + 1).join("") || "文頭"}」→ ${w}</span><span>${p.toFixed(3)}</span></div>`;
+  });
+  $("prob").innerHTML = `<div><b>文の確率</b>(各時刻の確率の積)</div>` + terms.join("") +
+    (terms.length ? `<div class="term" style="border-top:1px solid #ccc"><b>積</b><b>${total.toPrecision(2)}</b></div>` : "");
+
+  $("undo").disabled = words.length === 1;
+  $("sample").disabled = words[words.length - 1] === END || words.length > STEPS;
+}
+
+// 選択した時刻の次の語を決める(それより後ろは作り直す)
+function choose(k) {
+  words = words.slice(0, sel + 1).concat(vocab[k]);
+  if (vocab[k] !== END && words.length <= STEPS) sel++;
+  render();
+}
+
+$("dist").onclick = e => { const c = e.target.closest("[data-k]"); if (c) choose(+c.dataset.k); };
+$("net").onclick = e => { const g = e.target.closest("[data-i]"); if (g && +g.dataset.i < forward().length) { sel = +g.dataset.i; render(); } };
+$("undo").onclick = () => { words.pop(); sel = Math.min(words.length - 1, STEPS - 1); render(); };
+$("reset").onclick = () => { words = ["<BOS>"]; sel = 0; render(); };
+$("sample").onclick = () => {
+  sel = forward().length - 1;
+  const p = forward()[sel].p;
+  let r = Math.random(), k = 0;
+  while (k < p.length - 1 && (r -= p[k]) > 0) k++;
+  if (vocab[k] === "<BOS>") return $("sample").onclick();
+  choose(k);
+};
+render();
+</script>
+</body>
+</html>

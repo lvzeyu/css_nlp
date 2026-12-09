@@ -39,6 +39,8 @@ jobs:
         run: npm install -g jupyter-book
       - name: Build HTML Assets
         run: jupyter-book build --html
+      - name: Copy interactive widgets
+        run: cp -r widgets _build/html/widgets
       - name: Add Colab toolbar icon
         run: python3 src/inject_colab_toolbar.py
       - name: Upload artifact

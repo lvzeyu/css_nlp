@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNNの時間展開</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 4px 8px; background: #fff; color: #222; font: 13px/1.35 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; padding: 3px 10px; border: 1px solid #999; border-radius: 5px; background: #f5f5f5; cursor: pointer; }
+  button:hover { background: #e8e8e8; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  .modes { display: flex; margin-right: 4px; }
+  .modes button:first-child { border-radius: 5px 0 0 5px; }
+  .modes button:last-child { border-radius: 0 5px 5px 0; }
+  label { margin-left: auto; }
+  input[type=range] { vertical-align: middle; width: 90px; }
+  svg { display: block; width: 100%; height: auto; margin: 2px 0; }
+  .katex { font-size: 1.05em; }
+  .lab { text-align: right; font-size: 13px; line-height: 22px; white-space: nowrap; }
+  svg text { font-size: 14px; text-anchor: middle; fill: #222; }
+  .panels { display: flex; flex-wrap: wrap; gap: 8px; }
+  .panel { border: 1px solid #ddd; border-radius: 6px; padding: 6px 10px; }
+  #calc { flex: 3 1 340px; font-variant-numeric: tabular-nums; }
+  #infl { flex: 2 1 220px; }
+  .row { display: grid; grid-template-columns: 10.5em 1fr; align-items: baseline; }
+  .meter { display: grid; grid-template-columns: 2.8em 1fr 3.5em; gap: 6px; align-items: center; font-size: 12px; line-height: 1.35; }
+  .meter i { display: block; height: 8px; background: #d9822b; border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="modes"><button id="mf">順伝播</button><button id="mb">逆伝播</button></span>
+  <button id="prev">◀ 戻る</button>
+  <button id="next">次の時刻 ▶</button>
+  <button id="play">自動再生</button>
+  <label><span id="whl"></span> の大きさ <input id="scale" type="range" min="0" max="1.5" step="0.05" value="0.8"> <b id="sv"></b></label>
+</div>
+
+<svg id="net" viewBox="0 0 760 224" role="img" aria-label="時間方向に展開したRNN"></svg>
+
+<div class="panels">
+  <div class="panel" id="calc"></div>
+  <div class="panel" id="infl"></div>
+</div>
+
+<script>
+// 説明用の小さな例(2次元)。値は学習済みのものではない。
+const WORDS = [
+  ["私",   [ 0.9,  0.1]],
+  ["は",   [ 0.1,  0.2]],
+  ["映画", [-0.4,  0.9]],
+  ["が",   [ 0.2, -0.1]],
+  ["好き", [ 0.8,  0.7]],
+];
+const Wx = [[1.0, 0.2], [-0.3, 0.8]];
+const R  = [[0.866, -0.5], [0.5, 0.866]];   // W_h = 大きさ × 回転行列
+const b  = [0.1, -0.1];
+
+const dL = [1, 1];   // 逆伝播の出発点:最後の時刻の dh(説明用に仮定)
+
+let t = 0, timer = null, back = false;
+const $ = id => document.getElementById(id);
+const mv = (M, v) => M.map(r => r[0] * v[0] + r[1] * v[1]);
+const mm = (A, B) => A.map(r => [0, 1].map(j => r[0] * B[0][j] + r[1] * B[1][j]));
+const tr = M => [[M[0][0], M[1][0]], [M[0][1], M[1][1]]];
+const outer = (u, v) => u.map(a => v.map(c => a * c));
+const len = v => Math.hypot(...v);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const num = x => x.toFixed(2);
+const vec = v => "[" + v.map(num).join(",\\,") + "]";
+const mat = M => "\\left[\\begin{smallmatrix}" + M.map(r => r.map(num).join("&")).join("\\\\") + "\\end{smallmatrix}\\right]";
+// 2×2行列の最大特異値
+function norm2(M) {
+  const [[a, c], [d, e]] = M;
+  const p = a*a + c*c + d*d + e*e, q = a*e - c*d;
+  return Math.sqrt((p + Math.sqrt(Math.max(p*p - 4*q*q, 0))) / 2);
+}
+
+function forward(s) {
+  const Wh = R.map(r => r.map(x => x * s));
+  let h = [0, 0], J = null;
+  return WORDS.map(([w, x], i) => {
+    const prev = h, a = mv(Wh, prev), c = mv(Wx, x);
+    h = [0, 1].map(k => Math.tanh(a[k] + c[k] + b[k]));
+    // h_0 の影響(h_t を h_0 で微分した行列の大きさ)
+    if (i === 0) J = [[1, 0], [0, 1]];
+    else J = mm(Wh, J).map((r, k) => r.map(v => v * (1 - h[k] * h[k])));
+    return { w, x, prev, a, c, h, infl: norm2(J) };
+  });
+}
+
+// 損失 L は最後の時刻だけにあるとする
+function backward(s, steps) {
+  const Wh = R.map(r => r.map(x => x * s));
+  let dh = dL;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const st = steps[i];
+    st.dh = dh;
+    st.d = dh.map((g, k) => g * (1 - st.h[k] * st.h[k]));   // tanh を通過した勾配(= db)
+    st.dprev = mv(tr(Wh), st.d);
+    st.dx = mv(tr(Wx), st.d);
+    st.dWh = outer(st.d, st.prev);
+    st.dWx = outer(st.d, st.x);
+    dh = st.dprev;
+  }
+  return steps;
+}
+
+const color = v => v >= 0 ? `rgba(40,110,200,${Math.abs(v) * 0.75})` : `rgba(205,70,60,${Math.abs(v) * 0.75})`;
+const FWD = "#d9822b", BWD = "#c13a37";
+const arrow = (x1, y1, x2, y2, on) => {
+  if (back && on) [x1, y1, x2, y2] = [x2, y2, x1, y1];
+  const c = on ? (back ? BWD : FWD) : "#bbb", m = on ? (back ? "bwd" : "on") : "off";
+  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${on ? 3 : 1.5}" marker-end="url(#${m})"/>`;
+};
+const marker = (id, c) =>
+  `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`;
+
+function draw(steps) {
+  let s = `<defs>${marker("on", FWD)}${marker("bwd", BWD)}${marker("off", "#bbb")}</defs>`;
+  steps.forEach((st, i) => {
+    const cx = 104 + i * 144, done = back ? i >= t : i <= t, cur = i === t;
+    s += `<g data-i="${i}" style="cursor:pointer">`;
+    // 下から:単語 → Embedding → x_t → RNN → h_t
+    const cells = (name, v, y, on) => `<foreignObject x="${cx - 76}" y="${y}" width="34" height="22"><div class="lab">${tex(`${name}_{${i}}`)}</div></foreignObject>` + v.map((q, k) => {
+      const x = cx - 40 + k * 40;
+      return `<rect x="${x}" y="${y}" width="40" height="22" fill="${on ? color(q) : "#fff"}" stroke="#888"/>` +
+        `<text x="${x + 20}" y="${y + 15}" style="font-size:12px">${on ? q.toFixed(2) : "?"}</text>`;
+    }).join("");
+    s += cells(back ? "dh" : "h", back ? st.dh : st.h, 2, done);
+    s += arrow(cx, 54, cx, 27, done && (!back || i === steps.length - 1));
+    s += `<rect x="${cx - 40}" y="56" width="80" height="44" rx="4" fill="${cur ? (back ? "#fbe9e8" : "#fdf0e0") : "#eee"}" stroke="${cur ? (back ? BWD : FWD) : "#222"}" stroke-width="${cur ? 3 : 1.5}"/>`;
+    s += `<text x="${cx}" y="83">RNN</text>`;
+    s += arrow(cx, 128, cx, 103, done);
+    s += cells(back ? "dx" : "x", back ? st.dx : st.x, 130, back ? done : true);
+    s += arrow(cx, 168, cx, 154, done);
+    s += `<rect x="${cx - 44}" y="170" width="88" height="22" rx="4" fill="#e8f1e4" stroke="#6a8f5f"/>`;
+    s += `<text x="${cx}" y="185" style="font-size:12px">Embedding</text>`;
+    s += arrow(cx, 208, cx, 194, done && !back);
+    s += `<text x="${cx}" y="221" style="font-weight:600">${st.w}</text></g>`;
+    s += arrow(i ? cx - 103 : 32, 78, cx - 43, 78, done && (!back || i > 0));
+  });
+  s += `<text x="20" y="83">0</text>`;
+  if (back) s += arrow(722, 13, 741, 13, true) + `<foreignObject x="742" y="2" width="18" height="22"><div class="lab">${tex("L")}</div></foreignObject>`;
+  $("net").innerHTML = s;
+}
+
+function render() {
+  const s = +$("scale").value, steps = backward(s, forward(s)), st = steps[t];
+  $("sv").textContent = s.toFixed(2);
+  draw(steps);
+  const p = t - 1;
+  const row = (k, v) => `<div class="row"><span>${k}</span><span>${v}</span></div>`;
+  const head = f => `<div><b>時刻 ${tex(`t=${t}`)}「${st.w}」</b>:${f}</div>`;
+  $("calc").innerHTML = back
+    ? head(`${tex(`dh_{${t}}`)} を前の時刻と入力へ逆伝播`) +
+      row(`隠れ状態の勾配 ${tex(`dh_{${t}}`)}`, tex(vec(st.dh))) +
+      row(`${tex("\\tanh")} の逆伝播`, tex(`db = dh_{${t}} \\odot (1-h_{${t}}^{2}) = ${vec(st.d)}`)) +
+      row(`前の時刻への勾配`, tex(`\\boldsymbol{dh_{${p}} = W_h^{\\top}\\, db = ${vec(st.dprev)}}`)) +
+      row(`入力の勾配`, tex(`dx_{${t}} = W_x^{\\top}\\, db = ${vec(st.dx)}`)) +
+      row(`${tex("W_h")} の勾配`, tex(`dW_h = db\\; h_{${p}}^{\\top} = ${mat(st.dWh)}`)) +
+      row(`${tex("W_x")} の勾配`, tex(`dW_x = db\\; x_{${t}}^{\\top} = ${mat(st.dWx)}`))
+    : head(tex("h_t = \\tanh(W_h h_{t-1} + W_x x_t + b)")) +
+      row(`埋め込み ${tex(`x_{${t}}`)}`, tex(vec(st.x))) +
+      row(`前の隠れ状態 ${tex(`h_{${p}}`)}`, tex(vec(st.prev))) +
+      row(`状態からの寄与 ${tex(`W_h h_{${p}}`)}`, tex(vec(st.a))) +
+      row(`入力からの寄与 ${tex(`W_x x_{${t}}`)}`, tex(vec(st.c))) +
+      row(tex("b"), tex(vec(b))) +
+      row(`<b>隠れ状態</b> ${tex(`h_{${t}}`)}`, tex(`\\boldsymbol{${vec(st.h)}}`));
+  const values = steps.map(q => back ? len(q.dh) : q.infl);
+  const max = Math.max(1, ...values);
+  $("infl").innerHTML = `<b>${back ? `勾配 ${tex("dh_t")} の大きさ` : `${tex("h_0")} の影響`}</b>` +
+    values.map((v, i) => {
+      const shown = back ? i >= t : i <= t;
+      return `<div class="meter"><span>${tex(`t{=}${i}`)}</span><span><i style="width:${shown ? v / max * 100 : 0}%;background:${back ? BWD : FWD}"></i></span><span>${shown ? v.toFixed(3) : ""}</span></div>`;
+    }).join("");
+  $("mf").setAttribute("aria-pressed", !back);
+  $("mb").setAttribute("aria-pressed", back);
+  $("next").textContent = back ? "◀ 前の時刻" : "次の時刻 ▶";
+  $("prev").textContent = back ? "戻る ▶" : "◀ 戻る";
+  $("prev").disabled = t === first();
+  $("next").disabled = t === last();
+}
+
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "自動再生"; }
+// 順伝播は t=0 から、逆伝播は最後の時刻から
+const first = () => back ? WORDS.length - 1 : 0;
+const last = () => back ? 0 : WORDS.length - 1;
+const move = n => { t += back ? -n : n; render(); };
+const setMode = v => { stop(); back = v; t = first(); render(); };
+$("mf").onclick = () => setMode(false);
+$("mb").onclick = () => setMode(true);
+$("prev").onclick = () => { stop(); move(-1); };
+$("next").onclick = () => { stop(); move(1); };
+$("play").onclick = () => {
+  if (timer) return stop();
+  if (t === last()) t = first();
+  render();
+  $("play").textContent = "停止";
+  timer = setInterval(() => { move(1); if (t === last()) stop(); }, 1200);
+};
+$("whl").innerHTML = tex("W_h");
+$("scale").oninput = render;
+$("net").onclick = e => { const g = e.target.closest("[data-i]"); if (g) { stop(); t = +g.dataset.i; render(); } };
+render();
+</script>
+</body>
+</html>
