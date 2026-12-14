@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LSTMの構造</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 14.5px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; padding: 1px 8px; font-size: 14px; border: 1px solid #999; border-radius: 5px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  svg { display: block; width: 100%; height: auto; margin: 2px 0; }
+  svg text { text-anchor: middle; fill: #222; font: italic 24px "Cambria Math", "Times New Roman", serif; }
+  svg text tspan { font-size: 17px; }
+  .wire { fill: none; stroke: #555; stroke-width: 2; }
+  .off .wire { stroke: #d4d4d4; }
+  .off .wire[marker-end] { marker-end: url(#b) !important; }
+  .off rect, .off circle { fill: #e4e4e4; stroke: #c4c4c4; }
+  .off text { fill: #bbb; }
+  svg .op { font-style: normal; font-size: 28px; }
+  svg .fn { font-size: 22px; }
+  #note { border: 1px solid #ddd; border-radius: 6px; padding: 3px 10px; font-size: 16px; line-height: 1.4; }
+  #note p { margin: 1px 0; }
+  .eq { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 28px; }
+  .katex { font-size: 1.05em; }
+</style>
+</head>
+<body>
+<div class="bar" id="buttons"></div>
+<svg id="net" viewBox="0 0 760 250" role="img" aria-label="LSTMレイヤの内部構造"></svg>
+<div id="note" aria-live="polite"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const eq = (...list) => `<div class="eq">${list.map(e => `<span>${tex(e)}</span>`).join("")}</div>`;
+const gateEq = (l, k, f = "\\sigma") => `${l} = ${f}(x_tW_x^{(${k})}+h_{t-1}W_h^{(${k})}+b^{(${k})})`;
+
+// [ボタン名, 説明]。番号 0〜4 は図の要素の on と対応する
+const STEPS = [
+  ["全体",
+    `<p>${tex("\\odot")} はアダマール積(要素ごとの積)で、図の × にあたります。</p>
+     <p>シグモイド関数 σ:出力は 0〜1。データをどれだけ通すかという割合を表し、各ゲートに使います。</p>
+     <p>tanh関数:出力は −1〜1。実質的な「情報」を持つデータに使います。</p>`],
+  ["① forgetゲート",
+    `<p>長期記憶から不要な情報を忘却するための制御を行います。</p>
+     ${eq(gateEq("f_t", "f"))}
+     <p>入力は現在の入力 ${tex("x_t")} と前の時点の隠れ層の出力 ${tex("h_{t-1}")}、${tex("W_x^{(f)},W_h^{(f)}")} は重み行列、${tex("b^{(f)}")} はバイアスです。シグモイド関数で計算されるため、0 から 1 の値をとります。</p>`],
+  ["② inputゲート",
+    `<p>新しい情報を何も考えずに追加するのではなく、追加する情報としてどれだけ価値があるかを判断し、選択します。</p>
+     ${eq(gateEq("i_t", "i"))}
+     <p>inputゲートによって重みづけされた情報が、新たに追加されます。これにより、長期間にわたる依存関係をより効果的に管理できます。</p>`],
+  ["③ 新しい記憶セル",
+    `<p>古くなった記憶を削除し、新しい情報を追加します。追加するのは「情報」なので、ゲートではなく tanh ノードで新しい候補セル状態を作ります。</p>
+     ${eq(gateEq("g", "g", "\\tanh"), "c_t = f_t \\odot c_{t-1} + i_t \\odot g")}
+     <p>forgetゲート ${tex("f_t")} で前のセル状態 ${tex("c_{t-1}")} を更新し、inputゲート ${tex("i_t")} で選んだ候補を加算します。</p>`],
+  ["④ outputゲート",
+    `<p>隠れ状態 ${tex("h_t")} を形成します。${tex("\\tanh(c_t)")} の各要素が、次時刻の隠れ状態としてどれだけ重要かを調整します。</p>
+     ${eq(gateEq("o_t", "o"), "h_t = o_t \\odot \\tanh(c_t)")}
+     <p>outputゲートの開き具合は、入力 ${tex("x_t")} と前の状態 ${tex("h_{t-1}")} から求めます。</p>`],
+];
+
+// on: この要素を強調するステップ
+const part = (on, body) => `<g data-on="${on}">${body}</g>`;
+const wire = (on, d, arrow = true) => part(on, `<path class="wire" d="${d}"${arrow ? ' marker-end="url(#a)"' : ""}/>`);
+const label = (on, x, y, base, sub = "") => part(on, `<text x="${x}" y="${y}">${base}${sub && `<tspan dy="4">${sub}</tspan>`}</text>`);
+const node = (on, x, y, sign, fill, cls = "op") => part(on, `<circle cx="${x}" cy="${y}" r="19" fill="${fill}" stroke="#222" stroke-width="1.5"/><text class="${cls}" x="${x}" y="${y + (cls === "op" ? 9 : 6)}">${sign}</text>`);
+
+// ゲートと、そこへの h_{t-1}・x_t の配線
+const gate = (on, x, w, name) =>
+  wire(on, `M62 192H${x - 10}V170`) + wire(on, `M100 244V210H${x + 10}V170`) +
+  part(on, `<rect x="${x - w / 2}" y="134" width="${w}" height="34" rx="6" fill="#9fbce3" stroke="#222" stroke-width="1.5"/><text class="fn" x="${x}" y="158" style="font-weight:700">${name}</text>`);
+
+const MUL = "#c6e0b4";
+const net =
+  wire("13", "M62 44H130") + wire("13", "M169 44H280") + wire("34", "M319 44H742") +
+  wire("13", "M150 134V65") + wire("3", "M300 134V109") + wire("23", "M420 134V88H321") + wire("23", "M300 69V65") +
+  wire("4", "M610 44V55") + wire("4", "M610 95V97") + wire("4", "M520 134V118H589") +
+  wire("4", "M610 137V192H742") + wire("4", "M665 192V52A8 8 0 0 0 665 36V10") +
+  gate("13", 150, 50, "σ") + gate("3", 300, 86, "tanh") + gate("23", 420, 50, "σ") + gate("4", 520, 50, "σ") +
+  node("13", 150, 44, "×", MUL) + node("3", 300, 44, "+", "#ffc000") + node("23", 300, 88, "×", MUL) +
+  node("4", 610, 74, "tanh", "#b4b4e8", "fn") + node("4", 610, 118, "×", MUL) +
+  label("13", 134, 104, "f") + label("3", 283, 128, "g") + label("23", 436, 120, "i") + label("4", 503, 122, "o") +
+  label("13", 30, 42, "c", "t−1") + label("34", 730, 33, "c", "t") +
+  label("1234", 30, 188, "h", "t−1") + label("1234", 82, 242, "x", "t") +
+  label("4", 730, 182, "h", "t") + label("4", 690, 18, "h", "t");
+
+$("net").innerHTML =
+  `<defs>${[["a", "#555"], ["b", "#d4d4d4"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>` +
+  `<rect x="66" y="22" width="630" height="200" rx="4" fill="#f4f4f4" stroke="#555" stroke-width="1.5"/><g id="parts">${net}</g>`;
+const parts = [...$("parts").children];
+
+function select(step) {
+  // 強調する要素を後から描いて、薄い線の上に重ねる
+  const on = el => step === 0 || el.dataset.on.includes(step);
+  parts.forEach(el => el.classList.toggle("off", !on(el)));
+  const isWire = el => !!el.querySelector(".wire");
+  [...parts.filter(el => isWire(el) && !on(el)), ...parts.filter(el => isWire(el) && on(el)), ...parts.filter(el => !isWire(el))]
+    .forEach(el => $("parts").appendChild(el));
+  [...$("buttons").children].forEach((b, i) => b.setAttribute("aria-pressed", i === step));
+  $("note").innerHTML = STEPS[step][1];
+}
+
+STEPS.forEach(([name], i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => select(i);
+  $("buttons").appendChild(b);
+});
+select(0);
+</script>
+</body>
+</html>

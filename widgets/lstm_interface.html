@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNNとLSTMのインタフェース</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 4px 8px; background: #fff; color: #222; font: 15px/1.45 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 14.5px; padding: 3px 10px; border: 2px solid var(--c, #777); border-radius: 6px; background: #fff; cursor: pointer; }
+  button[aria-pressed=true] { background: var(--c, #555); color: #fff; }
+  svg { display: block; width: 100%; height: auto; margin: 4px 0; }
+  svg text { text-anchor: middle; fill: #222; }
+  .v { font: italic 24px "Cambria Math", "Times New Roman", serif; }
+  .v tspan { font-size: 17px; }
+  g.path { transition: opacity .2s; }
+  g.path path { fill: none; stroke-width: 3; }
+  g.path text { fill: currentColor; font-weight: 600; }
+  g.dim { opacity: .13; }
+  #note { border: 1px solid #ddd; border-left: 5px solid #777; border-radius: 6px; padding: 4px 10px; min-height: 3.6em; font-size: 16px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div class="bar"><span id="buttons" class="bar"></span></div>
+<svg id="net" viewBox="0 0 760 300" role="img" aria-label="RNNレイヤとLSTMレイヤの入出力の比較"></svg>
+<div id="note" aria-live="polite"></div>
+
+<script>
+const COLOR = { x: "#2867b8", h: "#d0711a", c: "#23875a" };
+const MODES = [
+  ["all", "すべて", "#555555", "違いは1つ:LSTMには隠れ状態 <i>h</i> のほかに、記憶セル <i>c</i> の経路があります。"],
+  ["x", "入力 x", COLOR.x, "入力 <i>x<sub>t</sub></i>:時刻 <i>t</i> のデータ(単語ベクトルなど)。RNNもLSTMも同じように受け取ります。"],
+  ["h", "隠れ状態 h", COLOR.h, "隠れ状態 <i>h<sub>t</sub></i>:①同じレイヤの次の時刻と、②このレイヤの外(後続の処理)へ渡します。<br>できること:①で直前までの文脈を次の計算に反映できます。②では <i>h<sub>t</sub></i> がレイヤの出力になるので、目的に応じた層をつないで利用できます。"],
+  ["c", "記憶セル c", COLOR.c, "記憶セル <i>c<sub>t</sub></i>:LSTMだけがもつ経路。同じレイヤの次の時刻にだけ渡します。<br>できること:過去の情報を長期間にわたって保持できます。保持した情報のうち必要な部分は、<i>h<sub>t</sub></i> に反映されます。"],
+];
+
+const v = (x, y, base, sub) => `<text class="v" x="${x}" y="${y}">${base}<tspan dy="4">${sub}</tspan></text>`;
+const box = (x, w, label) =>
+  `<rect x="${x}" y="110" width="${w}" height="130" rx="8" fill="${label ? "#f4f4f4" : "#fafafa"}" stroke="${label ? "#222" : "#aaa"}" stroke-width="${label ? 2 : 1.5}"/>` +
+  (label ? `<text x="${x + w / 2}" y="182" style="font-size:26px;font-weight:700">${label}</text>` : "");
+const path = (key, d, arrow = true) => `<path d="${d}" stroke="${COLOR[key]}"${arrow ? ` marker-end="url(#a-${key})"` : ""}/>`;
+const group = (key, body) => `<g class="path" data-key="${key}" style="color:${COLOR[key]}">${body}</g>`;
+
+// o は図の左端の x 座標
+function layer(o, name) {
+  const lstm = name === "LSTM";
+  const mid = o + 180, fork = o + 298;
+  let s = box(o + 6, 52) + box(o + 110, 140, name) + box(o + 308, 52);
+  s += `<text x="${o + 32}" y="260" style="font-size:15px;fill:#777">時刻 t−1</text><text x="${o + 334}" y="260" style="font-size:15px;fill:#777">時刻 t+1</text>`;
+
+  s += group("x", path("x", `M${mid} 270V242`) + v(mid, 290, "x", "t"));
+
+  // h_t の上向きの分岐。LSTM では c の経路(y=135)を飛び越す
+  const up = lstm ? `M${fork} 215V143A8 8 0 0 0 ${fork} 127V75H${mid}V36` : `M${fork} 215V75H${mid}V36`;
+  s += group("h",
+    path("h", `M${o + 58} 215H${o + 108}`) + path("h", `M${o + 250} 215H${o + 306}`) + path("h", up) +
+    `<circle cx="${fork}" cy="215" r="4.5" fill="${COLOR.h}"/>` +
+    v(o + 84, 236, "h", "t−1") + v(o + 274, 236, "h", "t") + v(mid, 24, "h", "t"));
+
+  if (lstm) s += group("c",
+    path("c", `M${o + 58} 135H${o + 108}`) + path("c", `M${o + 250} 135H${o + 306}`) +
+    v(o + 84, 126, "c", "t−1") + v(o + 274, 126, "c", "t"));
+  return s;
+}
+
+const $ = id => document.getElementById(id);
+$("net").innerHTML =
+  "<defs>" + Object.entries(COLOR).map(([k, c]) =>
+    `<marker id="a-${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("") +
+  "</defs>" + layer(0, "RNN") + `<line x1="380" y1="10" x2="380" y2="290" stroke="#ddd"/>` + layer(394, "LSTM");
+
+function select(key) {
+  const [, , color, note] = MODES.find(m => m[0] === key);
+  document.querySelectorAll("g.path").forEach(g => g.classList.toggle("dim", key !== "all" && g.dataset.key !== key));
+  [...$("buttons").children].forEach(b => b.setAttribute("aria-pressed", b.dataset.key === key));
+  $("note").innerHTML = note;
+  $("note").style.borderLeftColor = color;
+}
+
+MODES.forEach(([key, label, color]) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.dataset.key = key;
+  b.style.setProperty("--c", color);
+  b.onclick = () => select(key);
+  $("buttons").appendChild(b);
+});
+select("all");
+</script>
+</body>
+</html>
