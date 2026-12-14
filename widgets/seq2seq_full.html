@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNNによるseq2seqの順伝播と逆伝播</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  button:disabled { opacity: .4; cursor: default; }
+  #mb[aria-pressed=true] { background: #c0392b; border-color: #c0392b; }
+  .modes { margin-right: 8px; display: flex; gap: 2px; }
+  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 17px; }
+  .line { fill: none; stroke: #555; stroke-width: 1.8; marker-end: url(#f); }
+  .fb { fill: none; stroke: #888; stroke-width: 1.4; stroke-dasharray: 5 4; marker-end: url(#g); }
+  .box { fill: #eee; stroke: #222; stroke-width: 1.5; }
+  .state { fill: #9fbce3; }
+  .todo { opacity: .14; }
+  .now { animation: in .35s both; }
+  .now .line { stroke-width: 3.5; stroke-dasharray: 9 4; animation: flow .6s linear infinite; }
+  .now .box { fill: #fff3d6; stroke-width: 3; }
+  .grad .line { stroke: #c0392b; stroke-width: 2.6; marker-end: none; marker-start: url(#b); }
+  .grad .box { stroke: #c0392b; stroke-width: 2.6; }
+  .grad text { fill: #c0392b; }
+  .grad.now .line { stroke-width: 3.8; animation-direction: reverse; }
+  .grad.now .box { fill: #fbdcd8; }
+  @keyframes in { from { opacity: .2; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -13; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="modes"><button id="mf">順伝播</button><button id="mb">逆伝播</button></span>
+  <button id="prev">◀ 戻る</button>
+  <button id="next">次へ ▶</button>
+  <button id="play">自動再生</button>
+</div>
+<svg id="net" viewBox="0 0 760 392" role="img" aria-label="EncoderとDecoderからなるseq2seqの全体図"></svg>
+
+<script>
+const SRC = ["John", "bought", "a", "book", "."];
+const IN = ["<eos>", "ジョン", "は", "本", "を", "買った"];
+const OUT = ["ジョン", "は", "本", "を", "買った", "<eos>"];
+const ex = i => 112 + i * 134, dx = i => 90 + i * 124;
+const W = 43;
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// 順伝播の順番:Encoder 0〜4、状態の受け渡し 5、Decoder 6〜11、Loss 12
+// 逆伝播の順番:Loss 0、Decoder(右から)1〜6、状態 7、Encoder(右から)8〜12
+const part = (f, b, body) => `<g data-f="${f}"${b === null ? "" : ` data-b="${b}"`}>${body}</g>`;
+const line = d => `<path class="line" d="${d}"/>`;
+const text = (x, y, s, style = "") => `<text x="${x}" y="${y}" style="${style}">${s}</text>`;
+const box = (x, y, label) => `<rect class="box" x="${x - W}" y="${y}" width="${2 * W}" height="28" rx="4"/>` + text(x, y + 20, label, label === "LSTM" ? "" : "font-size:15.5px");
+const unit = (x, y, w) => text(x, y + 100, esc(w)) + line(`M${x} ${y + 82}V${y + 76}`) + box(x, y + 46, "Embedding") + line(`M${x} ${y + 46}V${y + 30}`) + box(x, y, "LSTM");
+const arrows = (from, to, y) => line(`M${from + W} ${y + 8}H${to - W - 1}`) + line(`M${from + W} ${y + 21}H${to - W - 1}`);
+
+let s = `<defs>
+  <marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker>
+  <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#888"/></marker>
+  <marker id="b" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M10 0L0 5L10 10z" fill="#c0392b"/></marker>
+</defs>`;
+
+// Encoder
+const EY = 278;
+SRC.forEach((w, i) => {
+  const x = ex(i);
+  s += part(i, 12 - i, (i ? arrows(ex(i - 1), x, EY) : "") + unit(x, EY, w));
+});
+s += part(0, null, `<path class="line" d="M52 ${EY + 14}H${ex(0) - W - 1}" style="stroke-dasharray:2 3"/>` + text(32, EY + 20, 'h<tspan dy="4" style="font-size:12px">t−1</tspan>', "font-style:italic;font-size:20px"));
+
+// Encoder の最後の状態を Decoder へ
+const DY = 122, MID = 252;
+s += part(5, 7, line(`M${ex(4) + W} ${EY + 14}H742V${MID}H406`) + line(`M354 ${MID}H20V${DY + 14}H${dx(0) - W - 1}`) +
+  `<rect class="box state" x="354" y="${MID - 17}" width="52" height="34" rx="9"/>` + text(380, MID + 6, "h, c", "font-style:italic"));
+
+// Decoder
+IN.forEach((w, i) => {
+  const x = dx(i), b = 6 - i;
+  s += part(6 + i, b, (i ? arrows(dx(i - 1), x, DY) : "") + unit(x, DY, w) + line(`M${x} ${DY}V101`) + text(x, 96, esc(OUT[i])));
+  if (i < IN.length - 1) {
+    const mid = x + 62, start = x + Math.max(14, OUT[i].length * 9 + 3), stop = dx(i + 1) - Math.max(14, IN[i + 1].length * 9 + 3);
+    s += part(6 + i, null, `<path class="fb" d="M${start} 90H${mid}V${DY + 94}H${stop}"/>`);
+  }
+});
+
+// 正解ラベルと Loss
+IN.forEach((_, i) => {
+  const x = dx(i);
+  s += part(12, 0, line(`M${x} 78V64`) + text(x, 58, `t<tspan dy="4" style="font-size:12px">${i}</tspan>`, "font-style:italic;font-size:20px") +
+    line(`M${x} 41L${380 + (x - 380) * 0.1} 20`));
+});
+s += part(12, 0, text(380, 16, "Loss", "font-style:italic;font-size:21px"));
+s += text(30, 30, "Decoder", "font-size:15px;fill:#548235") + text(42, 384, "Encoder", "font-size:15px;fill:#c00000");
+$("net").innerHTML = s;
+
+const LAST = 12;
+let back = false, t = LAST, timer = null;
+const parts = [...$("net").querySelectorAll("[data-f]")];
+
+function render() {
+  parts.forEach(el => {
+    el.classList.remove("todo", "now", "grad");
+    void el.getBoundingClientRect();   // アニメーションを最初からやり直す
+    const step = back ? +(el.dataset.b ?? -1) : +el.dataset.f;
+    if (!back && step > t) el.classList.add("todo");
+    if (back && el.dataset.b !== undefined && step <= t) el.classList.add("grad");
+    if (step === t && timer !== null) el.classList.add("now");
+    else if (step === t && t < LAST) el.classList.add("now");
+  });
+  $("mf").setAttribute("aria-pressed", !back);
+  $("mb").setAttribute("aria-pressed", back);
+  $("prev").disabled = t <= 0;
+  $("next").disabled = t >= LAST;
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+function go(k) { t = Math.max(0, Math.min(LAST, k)); render(); }
+function play() {
+  stop();
+  if (t >= LAST) t = 0;
+  timer = setInterval(() => { if (t >= LAST) { stop(); render(); } else go(t + 1); }, 1000);
+  render();
+}
+$("mf").onclick = () => { back = false; t = 0; play(); };
+$("mb").onclick = () => { back = true; t = 0; play(); };
+$("prev").onclick = () => { stop(); go(t - 1); };
+$("next").onclick = () => { stop(); go(t + 1); };
+$("play").onclick = () => { if (timer) { stop(); render(); } else play(); };
+render();
+</script>
+</body>
+</html>

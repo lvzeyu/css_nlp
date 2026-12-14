@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNNによるEncoderとDecoder</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  svg { display: block; width: 100%; height: auto; margin: 2px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 18px; }
+  svg tspan.sub { font-size: 13px; }
+  .line { fill: none; stroke-width: 2.5; }
+  .todo { opacity: .15; }
+  .hide { opacity: 0; }
+  .now { animation: in .35s both; }
+  .now .line:not(.dash) { stroke-width: 4; stroke-dasharray: 9 4; animation: flow .6s linear infinite; }
+  .now .box { stroke-width: 3.5; fill: #fff3d6; }
+  @keyframes in { from { opacity: .12; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -13; } }
+  .lstm { cursor: pointer; }
+  .lstm:hover .box, .lstm:focus .box { fill: #ffe3a3; }
+  #detail { position: fixed; inset: 0; padding: 2px 8px; background: #fff; overflow: auto; }
+  #detail[hidden] { display: none; }
+  #detail header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; }
+  #detail button { font-size: 13.5px; padding: 1px 7px; }
+  #detail button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  #cell .wire { fill: none; stroke: #555; stroke-width: 2; }
+  #cell .on .wire { stroke-width: 3; stroke-dasharray: 9 4; animation: flow .6s linear infinite; }
+  #cell .off { opacity: .16; }
+  #cell text { font: italic 21px "Cambria Math", "Times New Roman", serif; }
+  #cell text.val { font: 17px system-ui, sans-serif; }
+  #cell .sub { font-size: 14px; }
+  #calc { font-size: 16px; line-height: 1.4; }
+  #calc p { margin: 0; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="prev">◀ 戻る</button>
+  <button id="next">次へ ▶</button>
+  <button id="play">自動再生</button>
+</div>
+<svg id="net" viewBox="0 0 760 398"></svg>
+<div id="detail" hidden>
+  <header><span id="title"></span><span class="bar" id="steps"></span></header>
+  <svg id="cell" viewBox="0 0 760 318" role="img" aria-label="この時刻のLSTMの内部"></svg>
+  <div id="calc" aria-live="polite"></div>
+</div>
+
+<script>
+// URL の末尾が #decoder なら Decoder、それ以外は Encoder を表示する
+const dec = location.hash === "#decoder";
+const inputs = dec ? ["<eos>", "ジョン", "は", "本", "を", "買った"] : ["John", "bought", "a", "book", "."];
+const outputs = dec ? ["ジョン", "は", "本", "を", "買った", "<eos>"] : null;
+const n = inputs.length;
+const col = i => dec ? 105 + i * 118 : 110 + i * 131;
+const W = 43;   // 箱の幅の半分
+const COLOR = { x: "#2867b8", h: "#d0711a", c: "#23875a" };
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// step: 何番目の時刻で現れるか。phase: その時刻の中での順番
+const part = (step, phase, body, extra = "") => `<g data-step="${step}" data-phase="${phase}" ${extra}>${body}</g>`;
+const line = (key, d, arrow = true) => `<path class="line" d="${d}" stroke="${COLOR[key]}"${arrow ? ` marker-end="url(#a-${key})"` : ""}/>`;
+const box = (x, y, h, label) => `<rect class="box" x="${x - W}" y="${y}" width="${2 * W}" height="${h}" rx="5" fill="#eee" stroke="#222" stroke-width="1.8"/><text x="${x}" y="${y + h / 2 + 6}" style="font-size:${label === "LSTM" ? 20 : 15.5}px">${label}</text>`;
+const word = (x, y, w) => `<text x="${x}" y="${y}" style="font-size:20px">${esc(w)}</text>`;
+const sym = (x, y, base, sub, color) => `<text x="${x}" y="${y}" style="font-style:italic;font-size:23px;fill:${color}">${base}<tspan class="sub" dy="4">${sub}</tspan></text>`;
+
+let s = `<defs>${Object.entries(COLOR).map(([k, c]) => `<marker id="a-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>`;
+
+// 最初の隠れ状態
+s += dec
+  ? part(0, 0, line("h", `M32 178H${col(0) - W - 2}`) + sym(20, 172, "h", "t", COLOR.h))
+  : part(0, 0, line("h", `M58 162H${col(0) - W - 2}`) + sym(30, 168, "h", "t−1", COLOR.h));
+
+inputs.forEach((w, i) => {
+  const x = col(i), fork = x + 54, last = i === n - 1;
+  // Decoder の 2 語目以降の入力は、前の時刻の出力が出るまで表示しない
+  s += part(dec && i ? i - 1 : i, dec && i ? 6 : 0, word(x, 372, w), dec ? 'data-word="1"' : "");
+  s += part(i, 1, line("x", `M${x} 348V294`));
+  s += part(i, 2, box(x, 240, 52, "Embedding"));
+  s += part(i, 3, line("x", `M${x} 240V198`));
+  s += part(i, 4, box(x, 130, 64, "LSTM"), `class="lstm" tabindex="0" role="button" aria-label="時刻${i + 1}のLSTMの内部を表示" data-lstm="${i}"`);
+
+  // 上向きの出力。記憶セルの線(y=146)は飛び越える
+  let up = dec && last
+    ? `M${x + W} 162H${fork}V100H${x}V44`
+    : `M${fork} 178V154A8 8 0 0 0 ${fork} 138V100H${x}V44`;
+  s += part(i, 5, line("h", up));
+  if (!(dec && last)) {
+    const end = last ? x + 88 : col(i + 1) - W - 2;
+    s += part(i, 5, line("c", `M${x + W} 146H${end}`) + line("h", `M${x + W} 178H${end}`));
+    if (last) s += part(i, 5, sym(x + 106, 186, "h", "t", COLOR.h));
+  }
+  if (dec) {
+    s += part(i, 6, word(x, 30, outputs[i]), 'data-word="1"');
+    if (!last) {
+      const mid = x + 63, start = x + Math.max(16, outputs[i].length * 10 + 4);
+      const stop = col(i + 1) - Math.max(16, inputs[i + 1].length * 10 + 4);
+      s += part(i, 6, `<path class="line dash" d="M${start} 23H${mid}V365H${stop}" stroke="#777" stroke-dasharray="6 4" style="stroke-width:1.6"/><path d="M${stop} 365l-9 -5v10z" fill="#777"/>`);
+    }
+  }
+});
+$("net").innerHTML = s;
+
+let t = -1, timer = null;
+const parts = [...$("net").querySelectorAll("[data-step]")];
+
+function render() {
+  parts.forEach(el => {
+    const step = +el.dataset.step, now = step === t;
+    el.classList.remove("todo", "hide", "now");
+    if (step > t && !(step === 0 && el.dataset.phase === "0")) el.classList.add(el.dataset.word ? "hide" : "todo");
+    else if (now) {
+      void el.getBoundingClientRect();   // アニメーションを最初からやり直す
+      el.style.animationDelay = `${el.dataset.phase * 0.22}s`;
+      el.classList.add("now");
+    }
+  });
+  $("prev").disabled = t < 0;
+  $("next").disabled = t >= n - 1;
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+function go(k) { t = Math.max(-1, Math.min(n - 1, k)); render(); }
+
+$("prev").onclick = () => { stop(); go(t - 1); };
+$("next").onclick = () => { stop(); go(t + 1); };
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  if (t >= n - 1) t = -1;
+  timer = setInterval(() => { if (t >= n - 1) { stop(); render(); } else go(t + 1); }, 1900);
+  go(t + 1);
+};
+
+// ---- LSTM の内部表示 ----
+// on: この要素を強調するステップ
+const g = (on, body) => `<g data-on="${on}">${body}</g>`;
+const wire = (on, d, arrow = true) => g(on, `<path class="wire" d="${d}"${arrow ? ' marker-end="url(#w)"' : ""}/>`);
+const name = (on, x, y, base, sub = "") => g(on, `<text x="${x}" y="${y}">${base}${sub && `<tspan class="sub" dy="4">${sub}</tspan>`}</text>`);
+const node = (on, x, y, sign, fill) => g(on, `<circle cx="${x}" cy="${y}" r="16" fill="${fill}" stroke="#222" stroke-width="1.5"/><text x="${x}" y="${y + 6}" style="font-style:normal;font-size:${sign.length > 1 ? 15 : 24}px">${sign}</text>`);
+const gateBox = (on, x, w, label) =>
+  wire(on, `M100 222H${x - 9}V194`) + wire(on, `M130 298V244H${x + 9}V194`) +
+  g(on, `<rect x="${x - w / 2}" y="160" width="${w}" height="32" rx="6" fill="#9fbce3" stroke="#222" stroke-width="1.5"/><text x="${x}" y="182">${label}</text>`);
+const MUL = "#c6e0b4";
+
+function cellSvg(w) {
+  return `<defs><marker id="w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>
+    <rect x="100" y="24" width="560" height="236" rx="4" fill="#f6f6f6" stroke="#555"/>` +
+    wire("13", "M100 52H172") + wire("13", "M205 52H297") + wire("34", "M332 52H748") +
+    wire("13", "M188 160V71") + wire("3", "M315 160V120") + wire("23", "M430 160V103H334") + wire("23", "M315 86V71") +
+    wire("4", "M590 52V70") + wire("4", "M590 104V118") + wire("4", "M515 160V136H571") +
+    wire("4", "M590 152V222H748") + wire("4", "M640 222V60A8 8 0 0 0 640 44V8") +
+    gateBox("13", 188, 46, "σ") + gateBox("3", 315, 74, "tanh") + gateBox("23", 430, 46, "σ") + gateBox("4", 515, 46, "σ") +
+    node("13", 188, 52, "×", MUL) + node("3", 315, 52, "+", "#ffc000") + node("23", 315, 103, "×", MUL) +
+    node("4", 590, 87, "tanh", "#b4b4e8") + node("4", 590, 136, "×", MUL) +
+    name("13", 176, 118, "f") +
+    name("3", 302, 137, "g") +
+    name("23", 442, 100, "i") +
+    name("4", 503, 108, "o") +
+    name("13", 48, 42, "c", "t−1") +
+    name("34", 710, 42, "c", "t") +
+    name("1234", 48, 214, "h", "t−1") +
+    name("4", 710, 214, "h", "t") +
+    name("4", 662, 18, "h", "t") +
+    name("1234", 130, 314, "x", "t") + g("1234", `<text class="val" x="146" y="314" style="text-anchor:start">=「${esc(w)}」の分散表現</text>`);
+}
+
+const STEP = ["全体", "① forget", "② input", "③ 記憶セル", "④ output"];
+// 各段階で、部品の役割をその時刻の単語に沿って説明する
+function explain(k, at) {
+  const w = `「${esc(inputs[at])}」`, last = at === n - 1;
+  const context = dec
+    ? `時刻${at + 1}では、入力${w}と前の状態から「${esc(outputs[at])}」を出力します。`
+    : `時刻${at + 1}では、入力${w}を読み込み、ここまでの文の情報を更新します。`;
+  const carry = !dec && last ? "最後の h と c は Decoder に渡されます。"
+    : dec && at === 0 ? "最初の h と c は Encoder から受け取ったものです。" : "";
+  return [
+    [context + carry, "c は記憶セル、h は隠れ状態です。σ は通す割合(0〜1)を決め、tanh は情報(−1〜1)を作ります。"],
+    ["forgetゲート σ:" + w + "と h<sub>t−1</sub> を見て、前の記憶 c<sub>t−1</sub> の何を忘れるかを決めます。",
+     "×:決めた割合を c<sub>t−1</sub> に掛け、不要な情報を弱めます。"],
+    ["tanh:" + w + "と h<sub>t−1</sub> から、記憶に加える候補 g を作ります。",
+     "inputゲート σ:候補 g のうち、どれだけ追加するかを決めます。× で g に掛けます。"],
+    ["+:忘却した後の記憶に、選んだ新しい情報を足して c<sub>t</sub> を作ります。",
+     "c<sub>t</sub>:長期の情報を保持し、次の時刻へ渡します。"],
+    ["outputゲート σ:記憶のうち、いま隠れ状態として使う部分を決めます。",
+     "tanh と ×:c<sub>t</sub> を整えてから掛け、h<sub>t</sub> を作ります。h<sub>t</sub> は次の時刻と、このレイヤの外へ渡ります。"],
+  ][k].map(t => `<p>${t}</p>`).join("");
+}
+
+let at = 0, auto = null;
+const halt = () => { clearInterval(auto); auto = null; };
+function show(k) {
+  $("cell").querySelectorAll("[data-on]").forEach(el => {
+    const on = k === 0 || el.dataset.on.includes(k);
+    el.classList.toggle("off", !on);
+    el.classList.toggle("on", k > 0 && on);
+  });
+  [...$("steps").children].forEach((b, j) => b.setAttribute("aria-pressed", j === k));
+  $("calc").innerHTML = explain(k, at);
+}
+function close() { halt(); $("detail").hidden = true; }
+function open(i) {
+  stop(); render(); halt();
+  at = i;
+  $("title").textContent = `時刻${i + 1}「${inputs[i]}」`;
+  $("cell").innerHTML = cellSvg(inputs[i]);
+  $("detail").hidden = false;
+  // ①→④ を順に表示し、最後に全体を表示する
+  let k = 1;
+  show(k);
+  auto = setInterval(() => { k = (k + 1) % 5; show(k); if (k === 0) halt(); }, 2200);
+}
+[...STEP, "✕ 閉じる"].forEach((label, k) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = k < STEP.length ? () => { halt(); show(k); } : close;
+  if (k === STEP.length) b.id = "close";
+  $("steps").appendChild(b);
+});
+$("net").querySelectorAll("[data-lstm]").forEach(el => {
+  el.onclick = () => open(+el.dataset.lstm);
+  el.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(+el.dataset.lstm); } };
+});
+render();
+</script>
+</body>
+</html>

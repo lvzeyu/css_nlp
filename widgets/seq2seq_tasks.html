@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>seq2seqとして定式化できるタスク</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 4px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  svg { display: block; width: 100%; height: auto; margin: 4px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 20px; }
+  .line { fill: none; stroke: #555; stroke-width: 3; }
+</style>
+</head>
+<body>
+<div class="bar" id="buttons"></div>
+<svg id="net" viewBox="0 0 760 290" role="img" aria-label="Encoder-Decoderの入力系列と出力系列"></svg>
+
+<script>
+// [タスク名, 入力系列, 出力系列]
+const TASKS = [
+  ["機械翻訳", ["吾輩", "は", "猫", "で", "ある"], ["I", "am", "a", "cat"]],
+  ["要約", ["長い", "ニュース", "記事", "…"], ["短い", "要約文"]],
+  ["質問応答(QA)", ["富士山", "の", "高さ", "は", "？"], ["3776", "m", "です"]],
+  ["テキスト分類", ["この", "映画", "は", "面白い"], ["肯定的"]],
+  ["文章生成", ["今日", "は", "天気", "が", "いい", "ので"], ["公園", "へ", "散歩", "に", "行きます"]],
+];
+
+const $ = id => document.getElementById(id);
+// 全角文字は半角文字の約2倍の幅
+const width = w => [...w].reduce((s, c) => s + (c.charCodeAt(0) < 128 ? 11 : 20), 0) + 16;
+
+// 単語の並びを cx を中心に描く
+function tokens(words, cx, y, color) {
+  let x = cx - (words.reduce((s, w) => s + width(w), 0) + 6 * (words.length - 1)) / 2;
+  return words.map(w => {
+    const n = width(w);
+    const s = `<rect x="${x}" y="${y}" width="${n}" height="36" rx="5" fill="#fff" stroke="${color}" stroke-width="2"/><text x="${x + n / 2}" y="${y + 25}">${w}</text>`;
+    x += n + 6;
+    return s;
+  }).join("");
+}
+const arrow = d => `<path class="line" d="${d}" marker-end="url(#a)"/>`;
+const module = (x, label, color) =>
+  `<rect x="${x}" y="110" width="220" height="74" rx="4" fill="#fff" stroke="${color}" stroke-width="4"/><text x="${x + 110}" y="156" style="font-size:28px;fill:${color}">${label}</text>`;
+
+function select(i) {
+  const [, input, output] = TASKS[i];
+  $("net").innerHTML =
+    `<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>` +
+    module(80, "Encoder", "#c00000") + module(460, "Decoder", "#548235") +
+    arrow("M300 147H456") + arrow("M190 242V188") + arrow("M570 110V54") +
+    `<text x="380" y="136">内部表現</text>` +
+    tokens(input, 190, 246, "#c00000") + tokens(output, 570, 12, "#548235") +
+    `<text x="435" y="271" style="fill:#c00000">← 入力系列</text>` +
+    `<text x="345" y="37" style="fill:#548235">出力系列 →</text>`;
+  [...$("buttons").children].forEach((b, k) => b.setAttribute("aria-pressed", k === i));
+}
+
+TASKS.forEach(([name], i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => select(i);
+  $("buttons").appendChild(b);
+});
+select(0);
+</script>
+</body>
+</html>
