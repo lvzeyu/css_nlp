@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention付きseq2seqの全体の枠組み</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 17px; }
+  .line { fill: none; stroke: #555; stroke-width: 1.8; marker-end: url(#f); }
+  .line.red { stroke: #c00000; stroke-width: 2.6; marker-end: url(#r); }
+  .line.bus { marker-end: none; }
+  .box { fill: #eee; stroke: #222; stroke-width: 1.5; }
+  .todo { opacity: .14; }
+  .now { animation: in .35s both; }
+  .now .line { stroke-width: 3.6; stroke-dasharray: 9 4; animation: flow .6s linear infinite; }
+  .now .box { fill: #fff3d6; stroke-width: 3; }
+  @keyframes in { from { opacity: .14; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -13; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="prev">◀ 戻る</button>
+  <button id="next">次へ ▶</button>
+  <button id="play">自動再生</button>
+</div>
+<svg id="net" viewBox="0 0 760 392" role="img" aria-label="EncoderとAttention付きDecoderの全体図"></svg>
+
+<script>
+const N = 6, W = 43;
+const col = i => 135 + i * 112;
+const $ = id => document.getElementById(id);
+
+// step:何番目に現れるか(0:Encoder、1〜6:Decoderの各時刻、7:Loss)。phase:その中での順番
+const part = (step, phase, body) => `<g data-step="${step}" data-phase="${phase}">${body}</g>`;
+const line = (d, cls = "") => `<path class="line ${cls}" d="${d}"/>`;
+const text = (x, y, s, style = "") => `<text x="${x}" y="${y}" style="${style}">${s}</text>`;
+const sym = (x, y, base, sub) => text(x, y, `${base}<tspan dy="4" style="font-size:12px">${sub}</tspan>`, "font-style:italic;font-size:20px");
+const box = (x, y, label) => `<rect class="box" x="${x - W}" y="${y}" width="${2 * W}" height="28" rx="4"/>` + text(x, y + 20, label, label === "LSTM" ? "" : "font-size:15.5px");
+
+let s = `<defs>${[["f", "#555"], ["r", "#c00000"], ["c", "#2867b8"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="${id === "r" ? 10 : 8}" markerHeight="${id === "r" ? 10 : 8}" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>`;
+
+// Encoder から hs と h_t
+const AT = 100, LY = 176;
+s += part(0, 0, `<rect x="4" y="346" width="96" height="34" fill="#fff" stroke="#c00000" stroke-width="3"/>` + text(52, 369, "Encoder", "fill:#c00000;font-size:19px"));
+s += part(0, 1, line(`M20 346V114H${col(0) - W - 1}`, "red") + line(`M48 114V82H${col(N - 1) - 55}`, "red bus") +
+  text(25, 142, "hs:", "text-anchor:start;fill:#c00000;font-size:19px") + text(25, 158, "各時点の", "text-anchor:start;fill:#c00000;font-size:12.5px") + text(25, 173, "隠れ状態", "text-anchor:start;fill:#c00000;font-size:12.5px"));
+s += part(0, 1, line(`M80 346V${LY + 14}H${col(0) - W - 1}`) +
+  text(86, 324, 'h<tspan dy="4" style="font-size:12px">t</tspan><tspan dy="-4">:最後の</tspan>', "text-anchor:start;font-size:14px") + text(86, 341, "隠れ状態", "text-anchor:start;font-size:14px"));
+
+for (let i = 0; i < N; i++) {
+  const x = col(i), k = i + 1, fork = x + 62, last = i === N - 1;
+  s += part(k, 0, sym(x, 296, "x", i));
+  s += part(k, 1, line(`M${x} 278V258`));
+  s += part(k, 2, box(x, 228, "Embedding"));
+  s += part(k, 3, line(`M${x} 228V206`));
+  s += part(k, 4, box(x, LY, "LSTM"));
+  // LSTM の隠れ状態を Attention へ。記憶セルの線(y=184)は飛び越える
+  s += part(k, 5, line(last ? `M${x + W} 190H${fork}V152H${x}V130` : `M${fork} 197V190A6 6 0 0 0 ${fork} 178V152H${x}V130`));
+  if (!last) s += part(k, 5, line(`M${x + W} 184H${col(k) - W - 1}`) + line(`M${x + W} 197H${col(k) - W - 1}`));
+  // この時刻の Attention が hs を受け取る経路
+  s += part(k, 5, line(i ? `M20 346V114H48V82H${x - 55}V114H${x - W - 1}` : `M20 346V114H${x - W - 1}`, "red"));
+  s += part(k, 6, box(x, AT, "Attention"));
+  s += part(k, 7, line(`M${x} ${AT}V66`) + sym(x, 58, "t", i));
+  // コンテキストベクトルは次の時刻の LSTM の入力へ
+  if (!last) s += part(k, 7, `<path class="line" d="M${x + W} ${AT + 14}H${x + 51}V218H${col(k) - 2}" style="stroke:#2867b8;stroke-width:2.4;marker-end:url(#c)"/>` +
+    (i ? "" : text(x + 61, 142, 'c<tspan dy="4" style="font-size:12px">t</tspan>', "font-style:italic;font-size:18px;fill:#2867b8")));
+  s += part(N + 1, 0, line(`M${x} 42L${415 + (x - 415) * 0.1} 20`));
+}
+s += part(N + 1, 1, text(415, 16, "Loss", "font-style:italic;font-size:21px"));
+$("net").innerHTML = s;
+
+const LAST = N + 1;
+let t = LAST, timer = null;
+const parts = [...$("net").querySelectorAll("[data-step]")];
+
+function render() {
+  parts.forEach(el => {
+    const step = +el.dataset.step;
+    el.classList.remove("todo", "now");
+    void el.getBoundingClientRect();   // アニメーションを最初からやり直す
+    if (step > t) el.classList.add("todo");
+    // 最初の状態(全体表示)では強調しない
+    else if (step === t && (t < LAST || timer)) {
+      el.style.animationDelay = `${el.dataset.phase * 0.2}s`;
+      el.classList.add("now");
+    }
+  });
+  $("prev").disabled = t <= 0;
+  $("next").disabled = t >= LAST;
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+function go(k) { t = Math.max(0, Math.min(LAST, k)); render(); }
+
+$("prev").onclick = () => { stop(); go(t - 1); };
+$("next").onclick = () => { stop(); go(t + 1); };
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  if (t >= LAST) t = 0;
+  timer = setInterval(() => { if (t >= LAST) { stop(); render(); } else go(t + 1); }, 2000);
+  render();
+};
+render();
+</script>
+</body>
+</html>

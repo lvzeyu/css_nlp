@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention機構の基本構造</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  button { font: inherit; font-size: 13.5px; padding: 2px 7px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  button:disabled { opacity: .35; cursor: default; }
+  .group { display: flex; gap: 2px; margin-right: 6px; }
+  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 18px; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; pointer-events: none; font-size: 20px; }
+  .katex { font-size: 1.05em; }
+  .word { cursor: pointer; }
+  .word:hover rect, .word:focus rect { fill: #ffe3a3; }
+  .flow { stroke-dasharray: 9 5; animation: flow .7s linear infinite; }
+  .pop { animation: pop .4s both; }
+  .fly { animation: fly .9s ease-in-out both; }
+  .slide { animation: slide 2.5s steps(1, end) both; }
+  @keyframes flow { to { stroke-dashoffset: -14; } }
+  @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fly { from { opacity: .3; transform: translate(var(--dx), var(--dy)); } to { opacity: 1; transform: none; } }
+  @keyframes slide { 0% { transform: translateX(0); } 20% { transform: translateX(112px); } 40% { transform: translateX(224px); } 60% { transform: translateX(336px); } 80%, 100% { transform: translateX(448px); } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="group"><button id="on">Attentionあり</button><button id="off">なし</button></span>
+  <span class="bar" id="steps"></span>
+  <button id="play">自動再生</button>
+</div>
+<svg id="net" viewBox="0 0 760 320" role="img" aria-label="Decoderの1時刻におけるAttentionの計算"></svg>
+<div id="note" aria-live="polite"></div>
+
+<script>
+const SRC = ["John", "bought", "a", "book", "."];
+const OUT = ["ジョン", "は", "本", "を", "買った"];
+const COLOR = ["#e07a5f", "#3d9970", "#999999", "#2867b8", "#9b6fc4"];
+// Query と Key の値は説明用の例
+const KEY = [[1, 0, .1], [0, 1, .1], [0, 0, .35], [0, .1, 1], [.05, .05, .05]];
+const QUERY = [[1, 0, 0], [.8, .3, 0], [0, 0, 1], [0, .45, .8], [0, 1, .2]];
+const STEPS = ["① Key", "② Query", "③ 内積", "④ Softmax", "⑤ 加重和"];
+const $ = id => document.getElementById(id);
+const col = i => 118 + i * 112, QX = 692;
+
+const score = w => KEY.map(k => 4 * k.reduce((s, v, d) => s + v * QUERY[w][d], 0));
+function softmax(a) {
+  const e = a.map(Math.exp), sum = e.reduce((x, y) => x + y);
+  return e.map(x => x / sum);
+}
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+// SVG の (cx, cy) を中心に数式を置く
+const sym = (cx, cy, src, w = 60) => `<foreignObject x="${cx - w / 2}" y="${cy - 16}" width="${w}" height="32"><div class="math">${tex(src)}</div></foreignObject>`;
+const box = (x, y, w, h, fill, stroke = "#222", sw = 1.5) => `<rect x="${x - w / 2}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+const arrow = (d, color, width = 2.5, cls = "") => `<path class="${cls}" d="${d}" fill="none" stroke="${color}" stroke-width="${width}" marker-end="url(#a${color.slice(1)})"/>`;
+const pop = (delay, body) => `<g class="pop" style="animation-delay:${delay}s">${body}</g>`;
+// ベクトル:値が大きい次元ほど濃い
+const vector = (x, v, label) => v.map((q, d) => `<rect x="${x - 26}" y="${152 + d * 16}" width="52" height="16" fill="#d0711a" fill-opacity="${.04 + q * .96}" stroke="#888"/>`).join("") + label;
+
+let word = 2, step = 5, attention = true, timer = null;
+
+function draw() {
+  const sc = score(word), a = softmax(sc), best = a.indexOf(Math.max(...a)), target = 180 + word * 100;
+  let s = `<defs>${["#555", "#888888", "#d0711a"].map(c => `<marker id="a${c.slice(1)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>`;
+
+  s += `<text x="34" y="27" style="font-size:16px">出力</text>`;
+  OUT.forEach((w, i) => {
+    const x = 180 + i * 100, cur = i === word;
+    s += `<g class="word" data-word="${i}" tabindex="0" role="button" aria-label="出力「${w}」を選ぶ">` +
+      box(x, 4, 84, 32, cur ? "#e2f0d9" : "#fff", "#548235", cur ? 3.5 : 1.5) + `<text x="${x}" y="26">${w}</text></g>`;
+  });
+
+  // Encoder の隠れ状態(単語ごとの色)と入力
+  SRC.forEach((w, i) => {
+    const x = col(i), used = attention || i === SRC.length - 1;
+    s += `<g opacity="${used ? 1 : .2}">` + box(x, 252, 72, 30, COLOR[i] + "55", COLOR[i], 2.5) +
+      sym(x, 267, `h_${i + 1}`) + `<text x="${x}" y="312">${w}</text></g>`;
+  });
+
+  if (!attention) {
+    const x = col(SRC.length - 1);
+    s += box(380, 100, 250, 40, COLOR[4] + "55") + `<text x="380" y="126">固定長のベクトル</text>` +
+      arrow(`M${x} 252V120H508`, "#555", 3, "flow") + arrow(`M380 100V70H${target}V38`, "#555", 3);
+    return s;
+  }
+
+  // Query 側
+  s += box(QX, 252, 80, 30, "#e2f0d9", "#548235") + sym(QX, 267, "s_t") +
+    `<text x="${QX}" y="308" style="font-size:13px">Decoderの状態</text>`;
+  if (step >= 2) {
+    const body = arrow(`M${QX} 252V242`, "#888888", 2) + box(QX, 212, 56, 28, "#fff") + sym(QX, 226, "W_Q") +
+      arrow(`M${QX} 212V202`, "#888888", 2) + vector(QX, QUERY[word], sym(QX + 42, 176, "q_t", 32));
+    s += step === 2 ? pop(.2, body) : body;
+  }
+
+  // Key 側:同じ W_K を全ての h に使う
+  SRC.forEach((_, i) => {
+    const x = col(i);
+    const body = arrow(`M${x} 252V202`, "#888888", 2) + vector(x, KEY[i], sym(x + 42, 176, `k_${i + 1}`, 32));
+    s += step === 1 ? pop(.35 + i * .5, body) : body;
+  });
+  if (step === 1) s += `<g class="slide">` + box(col(0), 212, 56, 28, "#fff3d6", "#d0711a", 2.5) + sym(col(0), 226, "W_K") + `</g>`;
+
+  // 内積のスコアと Softmax 後の重み
+  if (step >= 3) SRC.forEach((_, i) => {
+    const x = col(i), raw = step === 3, h = Math.max(3, (raw ? sc[i] / 4 : a[i]) * 40);
+    const body = `<rect x="${x - 22}" y="${132 - h}" width="44" height="${h}" fill="${COLOR[i]}"/>` +
+      `<text x="${x}" y="${126 - h}" style="font-size:16px">${raw ? sc[i].toFixed(1) : Math.round(a[i] * 100) + "%"}</text>`;
+    // ③ では 1 語ずつ Query と比べる
+    s += raw ? pop(i * .5, body + arrow(`M${QX - 30} 142H${x}V150`, "#d0711a", 1.5)) : body;
+  });
+
+  // コンテキストベクトル:各 h を重みの割合だけ取り出して並べる
+  if (step === 5) {
+    let left = 170;
+    const WIDTH = 440;
+    s += `<rect x="40" y="46" width="680" height="96" fill="#fff"/>` + arrow(`M390 62V50H${target}V38`, "#555", 2.5) +
+      `<text x="100" y="80">コンテキスト</text><text x="66" y="104">ベクトル</text>` + sym(126, 98, "c_t", 32);
+    a.forEach((v, i) => {
+      const w = v * WIDTH, cx = left + w / 2;
+      s += `<g class="fly" style="--dx:${col(i) - cx}px;--dy:178px;animation-delay:${i * .25}s"><rect x="${left}" y="66" width="${w}" height="36" fill="${COLOR[i]}" stroke="#fff"/>` +
+        (w > 60 ? `<text x="${cx}" y="90" style="fill:#fff">${SRC[i]} ${Math.round(v * 100)}%</text>` : "") + `</g>`;
+      left += w;
+    });
+    s += `<rect x="170" y="66" width="${WIDTH}" height="36" fill="none" stroke="#222" stroke-width="2"/>` +
+      sym(390, 126, "c_t = a_1h_1 + a_2h_2 + a_3h_3 + a_4h_4 + a_5h_5", 440);
+  }
+  return s;
+}
+
+function note() {
+  if (!attention) return "Encoder の最後の隠れ状態だけが Decoder に渡ります。入力が長いと、必要な情報がベクトルに収まらない可能性があります。";
+  const best = score(word).indexOf(Math.max(...score(word)));
+  return [
+    `同じ行列 ${tex("W_K")} を各単語の ${tex("h_i")} に掛けて、Key を作ります:${tex("k_i = W_K h_i")}`,
+    `Decoder の状態 ${tex("s_t")} に ${tex("W_Q")} を掛けて、Query を作ります:${tex("q_t = W_Q s_t")}<br>Query は「いま探している情報」を表します。`,
+    `Query と Key の内積を求めます:${tex("a_i^t = k_i^{\\top} q_t")}<br>色の濃い段が一致するほど、値が大きくなります。`,
+    `総和が 1(100%)になる重みに変換します:${tex("\\mathrm{Softmax}([a_1, \\cdots, a_m])")}`,
+    `各 ${tex("h_i")} を重みの割合だけ取り出して足します。${tex("c_t")} の中身は、主に「${SRC[best]}」の情報になります。`,
+  ][step - 1];
+}
+
+function render() {
+  $("net").innerHTML = draw();
+  $("note").innerHTML = note();
+  $("on").setAttribute("aria-pressed", attention);
+  $("off").setAttribute("aria-pressed", !attention);
+  [...$("steps").children].forEach((b, i) => { b.setAttribute("aria-pressed", attention && i === step - 1); b.disabled = !attention; });
+  $("play").disabled = !attention;
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+
+STEPS.forEach((label, i) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => { stop(); step = i + 1; render(); };
+  $("steps").appendChild(b);
+});
+$("on").onclick = () => { attention = true; render(); };
+$("off").onclick = () => { stop(); attention = false; render(); };
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  step = 1;
+  timer = setInterval(() => { step++; if (step >= 5) stop(); render(); }, 3500);
+  render();
+};
+function pick(e) {
+  const g = e.target.closest("[data-word]");
+  if (!g) return false;
+  word = +g.dataset.word;
+  render();
+  return true;
+}
+$("net").onclick = pick;
+$("net").onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && pick(e)) { e.preventDefault(); $("net").querySelector(`[data-word="${word}"]`).focus(); } };
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attentionが注目する単語</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  .group { display: flex; gap: 2px; margin-right: 8px; }
+  svg { display: block; width: 100%; height: auto; margin: 6px 0 2px; }
+  svg text { text-anchor: middle; fill: #222; font-size: 19px; }
+  .word { cursor: pointer; }
+  .word:hover rect, .word:focus rect { fill: #ffe3a3; }
+  .link { fill: none; stroke-linecap: round; }
+  .draw { stroke-dasharray: 1; animation: draw .7s ease-out both; }
+  @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  #msg { text-align: center; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span class="group"><button id="att">Attention</button><button id="pos">位置どおり</button></span>
+  <button id="quiz">予想する</button>
+  <button id="play">自動再生</button>
+  <button id="all">すべて表示</button>
+</div>
+<svg id="net" viewBox="0 0 760 290" role="img" aria-label="英語の入力と日本語の出力の間の注目の対応"></svg>
+<div id="msg" aria-live="polite"></div>
+
+<script>
+const SRC = ["I", "bought", "a", "red", "book", "in", "Tokyo", "yesterday"];
+const OUT = ["私", "は", "昨日", "東京", "で", "赤い", "本", "を", "買っ", "た"];
+// 出力の単語ごとの重み { 入力の番号: 重み }。残りは他の単語に均等に配る
+const MAIN = [
+  { 0: .92 }, { 0: .62, 1: .22 }, { 7: .92 }, { 6: .91 }, { 5: .76, 6: .17 },
+  { 3: .9 }, { 4: .91 }, { 4: .54, 1: .36 }, { 1: .9 }, { 1: .68, 7: .22 },
+];
+const W = MAIN.map(m => {
+  const rest = (1 - Object.values(m).reduce((a, b) => a + b)) / (SRC.length - Object.keys(m).length);
+  return SRC.map((_, i) => m[i] ?? rest);
+});
+const best = o => W[o].indexOf(Math.max(...W[o]));
+const $ = id => document.getElementById(id);
+
+// 単語を中央揃えで並べ、各単語の中心と幅を返す
+function layout(words) {
+  const widths = words.map(w => Math.max(34, [...w].reduce((s, c) => s + (c.charCodeAt(0) < 128 ? 10 : 20), 0) + 16));
+  let x = 392 - (widths.reduce((a, b) => a + b) + 12 * (words.length - 1)) / 2;
+  return widths.map(n => { const c = x + n / 2; x += n + 12; return { x: c, w: n }; });
+}
+const IN = layout(SRC), DE = layout(OUT);
+const TOP = 26, BOTTOM = 240, H = 38;
+
+let positional = false, quiz = false, selOut = null, selIn = null, shown = null, guess = null, timer = null;
+// shown: 自動再生で表示済みの出力の数
+
+function chip(side, i, word, p, y, fill, stroke, sw, label) {
+  return `<g class="word" data-side="${side}" data-i="${i}" tabindex="0" role="button" aria-label="${label}「${word}」">` +
+    `<rect x="${p.x - p.w / 2}" y="${y}" width="${p.w}" height="${H}" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/><text x="${p.x}" y="${y + 26}">${word}</text></g>`;
+}
+function link(i, o, width, color, opacity, animate) {
+  const x1 = DE[o].x, x2 = IN[i].x, y1 = BOTTOM, y2 = TOP + H;
+  return `<path class="link${animate ? " draw" : ""}" pathLength="1" d="M${x1} ${y1}C${x1} ${y1 - 90} ${x2} ${y2 + 90} ${x2} ${y2}" stroke="${color}" stroke-width="${width}" opacity="${opacity}"/>`;
+}
+
+function render() {
+  const waiting = quiz && selOut !== null && guess === null;   // 予想を待っている
+  let s = "";
+  if (positional) {
+    OUT.forEach((_, o) => {
+      if ((selOut !== null && o !== selOut) || (shown !== null && o >= shown)) return;
+      const i = Math.min(o, SRC.length - 1), ok = i === best(o);
+      s += link(i, o, 4, ok ? "#5b3fa6" : "#c0392b", .85, o === selOut || o === shown - 1);
+    });
+  } else if (selIn !== null) {
+    OUT.forEach((_, o) => s += link(selIn, o, 1 + W[o][selIn] * 9, "#5b3fa6", .06 + W[o][selIn] * .9, true));
+  } else if (!waiting) {
+    OUT.forEach((_, o) => {
+      if (shown !== null && o >= shown) return;
+      const focus = selOut === o || shown === o + 1;
+      if (selOut !== null && !focus) return;
+      SRC.forEach((_, i) => {
+        const w = W[o][i];
+        // 自動再生では、表示済みの出力は主な対応だけを薄く残す
+        if (shown !== null && !focus && i !== best(o)) return;
+        const strength = shown !== null && !focus ? .3 : 1;
+        s += link(i, o, 1 + w * 8, "#5b3fa6", (.05 + w * .85) * strength, focus);
+      });
+    });
+  }
+
+  const cur = selOut ?? (shown ? shown - 1 : null);
+  SRC.forEach((w, i) => {
+    let fill = "#fff", stroke = "#777", sw = 1.5;
+    const p = IN[i];
+    if (selIn === i) { fill = "#e6dff5"; stroke = "#5b3fa6"; sw = 3; }
+    if (cur !== null && !waiting) {
+      if (i === best(cur)) { fill = "#e6dff5"; stroke = "#5b3fa6"; sw = 3; }
+      if (positional && i === Math.min(cur, SRC.length - 1) && i !== best(cur)) { fill = "#fbdcd8"; stroke = "#c0392b"; sw = 3; }
+      if (!positional && selOut !== null) s += `<text x="${p.x}" y="${TOP - 8}" style="font-size:14px;fill:#5b3fa6">${Math.round(W[cur][i] * 100)}%</text>`;
+    }
+    if (guess === i && W[selOut][i] < .2) { fill = "#fbdcd8"; stroke = "#c0392b"; sw = 3; }
+    s += chip("in", i, w, p, TOP, fill, stroke, sw, "入力");
+  });
+  OUT.forEach((w, o) => {
+    const on = cur === o, later = shown !== null && o >= shown;
+    s += `<g opacity="${later ? .15 : 1}">` + chip("out", o, w, DE[o], BOTTOM, on ? "#e2f0d9" : "#fff", "#548235", on ? 3.5 : 1.5, "出力") + `</g>`;
+  });
+  s += `<text x="30" y="${TOP + 25}" style="font-size:15px;fill:#666">入力</text><text x="30" y="${BOTTOM + 25}" style="font-size:15px;fill:#666">出力</text>`;
+  $("net").innerHTML = s;
+
+  let msg = "";
+  if (quiz && selOut === null) msg = "出力の単語を選んでください。";
+  else if (waiting) msg = `「${OUT[selOut]}」を出力するとき、どの単語に注目するでしょうか。`;
+  else if (quiz) msg = `${W[selOut][guess] >= .2 ? "正解です。" : ""}Attention は「${SRC[best(selOut)]}」に最も注目しています。`;
+  else if (positional) msg = "同じ順番の単語を見るだけでは、語順の違いに対応できません。";
+  $("msg").textContent = msg;
+
+  $("att").setAttribute("aria-pressed", !positional);
+  $("pos").setAttribute("aria-pressed", positional);
+  $("quiz").setAttribute("aria-pressed", quiz);
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+
+function stop() { clearInterval(timer); timer = null; }
+function reset() { stop(); selOut = selIn = shown = guess = null; }
+
+$("att").onclick = () => { positional = false; render(); };
+$("pos").onclick = () => { positional = true; quiz = false; selIn = guess = null; render(); };
+$("quiz").onclick = () => { const on = !quiz; reset(); quiz = on; if (on) positional = false; render(); };
+$("all").onclick = () => { reset(); quiz = false; render(); };
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  reset(); quiz = false; shown = 1;
+  timer = setInterval(() => {
+    if (shown < OUT.length) shown++;
+    else { stop(); shown = null; }
+    render();
+  }, 1400);
+  render();
+};
+function pick(e) {
+  const g = e.target.closest("[data-side]");
+  if (!g) return false;
+  const i = +g.dataset.i;
+  stop(); shown = null;
+  if (g.dataset.side === "out") { selOut = selOut === i && !quiz ? null : i; selIn = guess = null; }
+  else if (quiz) { if (selOut !== null) guess = i; }
+  else if (!positional) { selIn = selIn === i ? null : i; selOut = null; }
+  render();
+  return true;
+}
+$("net").onclick = pick;
+$("net").onkeydown = e => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const g = e.target.closest("[data-side]");
+  if (g && pick(e)) { e.preventDefault(); $("net").querySelector(`[data-side="${g.dataset.side}"][data-i="${g.dataset.i}"]`).focus(); }
+};
+render();
+</script>
+</body>
+</html>

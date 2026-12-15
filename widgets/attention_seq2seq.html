@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attentionレイヤ付きのseq2seq</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 18px; }
+  .line { fill: none; stroke: #555; stroke-width: 2; }
+  .box { fill: #eee; stroke: #222; stroke-width: 1.5; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; font-size: 19px; }
+  .todo { opacity: .13; }
+  .now { animation: in .35s both; }
+  .now .line { stroke-width: 4; stroke-dasharray: 9 4; animation: flow .6s linear infinite; }
+  .now .box { stroke-width: 3; fill: #fff3d6; }
+  @keyframes in { from { opacity: .13; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -13; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="prev">◀ 戻る</button>
+  <button id="next">次へ ▶</button>
+  <button id="play">自動再生</button>
+</div>
+<svg id="net" viewBox="0 0 760 332" role="img" aria-label="Attention付きDecoderの連続する2つの時刻"></svg>
+<div id="note" aria-live="polite"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const sym = (cx, cy, src, w = 60) => `<foreignObject x="${cx - w / 2}" y="${cy - 16}" width="${w}" height="32"><div class="math">${tex(src)}</div></foreignObject>`;
+const C = { gray: "#555555", red: "#c00000", blue: "#2867b8", dash: "#888888" };
+
+// step:何番目に現れるか。phase:その中での順番
+const part = (step, phase, body) => `<g data-step="${step}" data-phase="${phase}">${body}</g>`;
+const line = (d, color = "gray", arrow = true, style = "") => `<path class="line" d="${d}" style="stroke:${C[color]};${style}"${arrow ? ` marker-end="url(#m-${color})"` : ""}/>`;
+const box = (cx, y, w, h, fill) => `<rect class="box" x="${cx - w / 2}" y="${y}" width="${w}" height="${h}" rx="6"${fill ? ` style="fill:${fill}"` : ""}/>`;
+const text = (x, y, s, style = "") => `<text x="${x}" y="${y}" style="${style}">${s}</text>`;
+
+let s = `<defs>${Object.entries(C).map(([k, c]) => `<marker id="m-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>`;
+
+// 1 つの時刻。base は最初の step 番号
+function column(cx, base, sub, inWord, outWord, inputLabel) {
+  const ax = cx + 40, sx = cx - 50, AY = 116;
+  s += part(base, 0, text(cx, 324, inWord) + line(`M${cx} 305V295`));
+  s += part(base, 1, box(cx, 262, base === 1 ? 130 : 200, 32) + text(cx, 284, inputLabel, "font-size:16px"));
+  s += part(base, 2, line(`M${cx} 262V235`));
+  s += part(base, 3, box(cx, 202, 130, 32) + text(cx, 225, "LSTM"));
+  s += part(base, 4, line(`M${sx} 202V79`) + sym(sx - 22, 176, `s_${sub}`, 44));
+  s += part(base + 1, 0, line(`M${sx} ${AY + 15}H${ax - 62}`) + line(`M${ax + 90} ${AY + 15}H${ax + 63}`, "red") + sym(ax + 105, AY + 15, "hs", 36));
+  s += part(base + 1, 1, box(ax, AY, 120, 30) + text(ax, AY + 21, "Attention"));
+  s += part(base + 1, 2, line(`M${ax} ${AY}V79`, "blue") + sym(ax + 20, 97, `c_${sub}`, 36));
+  s += part(base + 2, 0, box(cx, 46, 186, 32, "#e2f0d9") + sym(cx, 62, `[\\,s_${sub}\\,;\\,c_${sub}\\,]`, 160));
+  s += part(base + 2, 1, line(`M${cx} 46V30`) + text(cx, 22, outWord, "font-size:20px"));
+}
+column(170, 1, "t", "&lt;eos&gt;", "ジョン", "Embedding");
+column(565, 5, "{t+1}", "ジョン", "は", "Embedding と結合");
+
+// 次の時刻へ:コンテキストベクトル、LSTM の状態、出力した単語
+s += part(4, 0, line(`M210 92H404V210A8 8 0 0 1 404 226V278H463`, "blue", true, "stroke-width:4") + sym(424, 250, "c_t", 32));
+s += part(4, 1, line(`M235 218H498`) + text(300, 210, "LSTMの状態", "font-size:14px"));
+s += part(4, 2, line(`M205 16H352V319H535`, "dash", true, "stroke-dasharray:6 4;stroke-width:1.6"));
+s += part(8, 0, line(`M605 92H740`, "blue", true, "stroke-width:4") + text(708, 84, "次の時刻へ", "font-size:14px"));
+s += text(40, 250, "時刻 t", "font-size:15px;fill:#666") + text(720, 250, "時刻 t+1", "font-size:15px;fill:#666");
+$("net").innerHTML = s;
+
+const NOTE = [
+  `コンテキストベクトル ${tex("c_t")} が、次の時刻の LSTM の入力へ接続されます。`,
+  `単語を LSTM に入力し、現在の隠れ状態 ${tex("s_t")} を求めます。`,
+  `Attention レイヤは ${tex("s_t")} を使い、${tex("hs")} からコンテキストベクトル ${tex("c_t")} を取り出します。`,
+  `${tex("s_t")} と ${tex("c_t")} を組み合わせて、「ジョン」を出力します。`,
+  `${tex("c_t")} は次の時刻へ送られ、出力した単語と一緒に LSTM へ入力されます。`,
+  `「ジョン」と ${tex("c_t")} を合わせて入力し、隠れ状態 ${tex("s_{t+1}")} を求めます。`,
+  `今の時刻の Attention が、新しいコンテキストベクトル ${tex("c_{t+1}")} を取り出します。`,
+  `${tex("s_{t+1}")} と ${tex("c_{t+1}")} を組み合わせて、「は」を出力します。`,
+  `${tex("c_{t+1}")} も同じように次の時刻へ送られます。これを繰り返して文を生成します。`,
+];
+const LAST = NOTE.length - 1;
+let t = 0, timer = null;   // t = 0 は全体表示
+const parts = [...$("net").querySelectorAll("[data-step]")];
+
+function render() {
+  parts.forEach(el => {
+    const step = +el.dataset.step;
+    el.classList.remove("todo", "now");
+    void el.getBoundingClientRect();   // アニメーションを最初からやり直す
+    if (t && step > t) el.classList.add("todo");
+    else if (step === t) { el.style.animationDelay = `${el.dataset.phase * 0.3}s`; el.classList.add("now"); }
+  });
+  $("note").innerHTML = NOTE[t];
+  $("prev").disabled = t <= 0;
+  $("next").disabled = t >= LAST;
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+function go(k) { t = Math.max(0, Math.min(LAST, k)); render(); }
+
+$("prev").onclick = () => { stop(); go(t - 1); };
+$("next").onclick = () => { stop(); go(t + 1); };
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  if (t >= LAST) t = 0;
+  timer = setInterval(() => { if (t >= LAST) { stop(); render(); } else go(t + 1); }, 2600);
+  go(t + 1);
+};
+render();
+</script>
+</body>
+</html>
