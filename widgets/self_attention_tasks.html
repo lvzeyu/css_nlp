@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention出力を使ったタスク</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  svg { display: block; width: 100%; height: auto; margin: 4px 0; }
+  svg text { text-anchor: middle; fill: #222; font-size: 19px; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; font-size: 19px; }
+  .flow { fill: none; stroke: #555; stroke-width: 2; stroke-dasharray: 8 5; animation: flow .7s linear infinite; }
+  .pop { animation: pop .5s both; }
+  @keyframes flow { to { stroke-dashoffset: -13; } }
+  @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
+</style>
+</head>
+<body>
+<div class="bar" id="buttons"></div>
+<svg id="net" viewBox="0 0 760 360" role="img" aria-label="Self-Attentionの出力を使うタスク"></svg>
+
+<script>
+const TASKS = [
+  { name: "文書分類", words: ["この", "映画", "は", "とても", "面白い"] },
+  { name: "固有表現抽出", words: ["太郎", "は", "東京", "に", "行く"] },
+  { name: "次の単語の予測", words: ["今日", "は", "とても", "いい", "天気"] },
+  { name: "機械翻訳", words: ["John", "bought", "a", "book", "."] },
+];
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const sym = (cx, cy, src, w = 40) => `<foreignObject x="${cx - w / 2}" y="${cy - 16}" width="${w}" height="32"><div class="math">${tex(src)}</div></foreignObject>`;
+const col = i => 100 + i * 140;
+const text = (x, y, s, style = "") => `<text x="${x}" y="${y}" style="${style}">${s}</text>`;
+const box = (x, y, w, h, fill, stroke = "#222") => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+const arrow = d => `<path class="flow" d="${d}" marker-end="url(#a)"/>`;
+const pop = (delay, body) => `<g class="pop" style="animation-delay:${delay}s">${body}</g>`;
+const vector = (x, y, on) => [0, 1, 2].map(d => `<rect x="${x - 12}" y="${y + d * 14}" width="24" height="14" fill="#ffb3d9" stroke="#d6408a"/>`).join("");
+
+function draw(k) {
+  const { words } = TASKS[k];
+  let s = `<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>`;
+  // 共通部分:単語 → Self-Attention → z
+  s += box(30, 276, 700, 36, "#eee") + text(380, 301, k === 2 ? "Self-Attention(後ろの単語は参照しない)" : "Self-Attention");
+  words.forEach((w, i) => {
+    const x = col(i), used = k !== 2 || i === words.length - 1;
+    s += text(x, 354, w) + arrow(`M${x} 334V314`) + arrow(`M${x} 276V258`);
+    s += `<g opacity="${used ? 1 : .25}">${vector(x, 214, used)}${sym(x + 32, 235, `z_${i + 1}`)}</g>`;
+  });
+  s += box(30, 156, 700, 32, "#f7f7f7", "#888") + text(380, 178, "フィードフォワード層など(複数の層)", "font-size:17px");
+  words.forEach((_, i) => { if (k !== 2 || i === words.length - 1) s += arrow(`M${col(i)} 212V190`); });
+
+  // タスクごとの部分
+  if (k === 0) {
+    words.forEach((_, i) => s += arrow(`M${col(i)} 156Q${col(i)} 128 ${380 + (col(i) - 380) * .25} 120`));
+    s += box(260, 84, 240, 34, "#dce8f8", "#2867b8") + text(380, 108, "平均して分類器へ");
+    s += arrow("M380 84V52") + pop(.4, box(310, 14, 140, 36, "#e2f0d9", "#548235") + text(380, 39, "肯定的"));
+  }
+  if (k === 1) {
+    const tags = ["人名", "その他", "地名", "その他", "その他"];
+    tags.forEach((tag, i) => {
+      const x = col(i), entity = tag !== "その他";
+      s += arrow(`M${x} 156V120`) + box(x - 46, 84, 92, 34, "#dce8f8", "#2867b8") + text(x, 108, "分類器") + arrow(`M${x} 84V52`) +
+        pop(.2 + i * .35, box(x - 46, 14, 92, 36, entity ? "#e2f0d9" : "#fff", "#548235") + text(x, 39, tag));
+    });
+  }
+  if (k === 2) {
+    const x = col(4);
+    s += arrow(`M${x} 156V120`) + box(x - 100, 84, 180, 34, "#dce8f8", "#2867b8") + text(x - 10, 108, "語彙の確率") + arrow(`M${x} 84V52`) +
+      pop(.4, box(x - 46, 14, 92, 36, "#e2f0d9", "#548235") + text(x, 39, "です"));
+  }
+  if (k === 3) {
+    words.forEach((_, i) => s += arrow(`M${col(i)} 156Q${col(i)} 128 ${380 + (col(i) - 380) * .45} 120`));
+    s += box(200, 84, 360, 34, "#e2f0d9", "#548235") + text(380, 108, "Decoder(Attentionで参照)");
+    s += arrow("M380 84V52");
+    ["ジョン", "は", "本", "を", "買った"].forEach((w, i) => {
+      s += pop(.3 + i * .45, box(150 + i * 94, 14, 86, 36, "#fff", "#548235") + text(193 + i * 94, 39, w));
+    });
+  }
+  return s;
+}
+
+function select(k) {
+  $("net").innerHTML = draw(k);
+  [...$("buttons").children].forEach((b, i) => b.setAttribute("aria-pressed", i === k));
+}
+TASKS.forEach(({ name }, i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.onclick = () => select(i);
+  $("buttons").appendChild(b);
+});
+select(0);
+</script>
+</body>
+</html>

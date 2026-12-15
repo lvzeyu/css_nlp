@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-Attentionの計算</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15.5px/1.4 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
+  button { font: inherit; font-size: 13.5px; padding: 1px 8px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  button:disabled { opacity: .35; cursor: default; }
+  .group { display: flex; gap: 2px; margin-right: 8px; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { text-anchor: middle; fill: #222; font-size: 17px; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; font-size: 19px; pointer-events: none; }
+  .pick { cursor: pointer; }
+  .pick:hover .box, .pick:focus .box { fill: #ffe3a3; }
+  .flow { stroke-dasharray: 9 5; animation: flow .7s linear infinite; }
+  .pop { animation: pop .4s both; }
+  .fly { animation: fly .9s ease-in-out both; }
+  .slide { animation: slide 4.2s steps(1, end) both; }
+  @keyframes flow { to { stroke-dashoffset: -14; } }
+  @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fly { from { transform: translate(var(--dx), var(--dy)); } to { transform: none; } }
+  @keyframes slide { 0% { transform: translateX(0); } 14.3% { transform: translateX(100px); } 28.6% { transform: translateX(200px); } 42.9% { transform: translateX(300px); } 57.1% { transform: translateX(400px); } 71.4% { transform: translateX(500px); } 85.7%, 100% { transform: translateX(600px); } }
+</style>
+</head>
+<body>
+<div class="bar"><span class="bar" id="steps" style="margin:0"></span><button id="play">自動再生</button></div>
+<div class="bar">
+  <span class="group"><button id="one">1単語ずつ</button><button id="mat">行列でまとめて</button></span>
+</div>
+<svg id="net" viewBox="0 0 760 292" role="img" aria-label="Self-Attentionの計算"></svg>
+<div id="note" aria-live="polite"></div>
+
+<script>
+const WORDS = ["The", "cat", "ate", "because", "it", "was", "hungry"];
+// 説明用の 4 次元のベクトル。内積・重み・z はすべてこの値から計算する
+const Q = [[0,1,1,0], [1,0,2,1], [3,1,0,0], [0,0,2,1], [2,1,0,1], [2,0,0,2], [3,0,0,1]];
+const K = [[0,1,1,1], [3,2,0,2], [1,1,2,1], [0,0,1,2], [2,1,1,1], [1,0,2,1], [2,0,1,2]];
+const V = [[0,0,1,0], [4,1,0,3], [1,4,0,0], [0,1,0,1], [1,0,1,1], [0,1,3,0], [0,0,4,1]];
+const DK = Q[0].length;
+const STEPS = ["① Q・K・V", "② 内積", "③ ÷√dₖ", "④ Softmax", "⑤ 加重和", "⑥ 出力"];
+const $ = id => document.getElementById(id);
+const col = i => 80 + i * 100;
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const sym = (cx, cy, src, w = 60) => `<foreignObject x="${cx - w / 2}" y="${cy - 16}" width="${w}" height="32"><div class="math">${tex(src)}</div></foreignObject>`;
+
+let q = 4, step = 5, matrix = false, timer = null, focus = 1;   // focus: 計算式を表示する単語
+let cur = null, cycle = null, chosen = 4;   // ⑥ で順に処理中の単語(null は全単語の結果を表示)
+
+const dot = (u, v) => u.reduce((s, a, d) => s + a * v[d], 0);
+const raw = i => K.map(k => dot(Q[i], k));
+function weights(i) {
+  const a = raw(i).map(v => v / Math.sqrt(DK)), max = Math.max(...a);
+  const e = a.map(v => Math.exp(v - max)), sum = e.reduce((x, y) => x + y);
+  return e.map(v => v / sum);
+}
+const percent = v => v >= .995 ? "100%" : v < .005 ? "0%" : `${Math.round(v * 100)}%`;
+const pop = (delay, body) => `<g class="pop" style="animation-delay:${delay}s">${body}</g>`;
+const COLOR = { x: ["#a5e6a0", "#3f9a3a"], q: ["#eab8f5", "#a53cc0"], k: ["#ffd199", "#e8861a"], v: ["#b3d9ff", "#2f7fd0"], z: ["#ffb3d9", "#d6408a"] };
+// 縦長のベクトル。values があれば各マスに数値を表示する
+const vector = (x, y, type, values, opacity = 1) => [0, 1, 2, 3].map(d => `<rect x="${x - 13}" y="${y + d * 14}" width="26" height="14" fill="${COLOR[type][0]}" fill-opacity="${opacity}" stroke="${COLOR[type][1]}"/>` +
+  (values ? `<text x="${x}" y="${y + d * 14 + 11.5}" style="font-size:13px">${values[d]}</text>` : "")).join("");
+const formula = src => sym(380, 18, src, 740);
+const wordBox = (i, x, y, w, h) => `<g class="pick" data-word="${i}" tabindex="0" role="button" aria-label="単語「${WORDS[i]}」を選ぶ"><rect class="box" x="${x - w / 2}" y="${y}" width="${w}" height="${h}" rx="6" fill="${i === q ? "#f3e2f8" : "#fff"}" stroke="${i === q ? "#a53cc0" : "#777"}" stroke-width="${i === q ? 3 : 1.5}"/><text x="${x}" y="${y + h / 2 + 6}">${WORDS[i]}</text></g>`;
+
+function drawOne() {
+  const a = weights(q), qx = col(q);
+  let s = "";
+  WORDS.forEach((_, i) => {
+    const x = col(i);
+    // 入力と埋め込み
+    s += wordBox(i, x, 260, 90, 30);
+    s += [0, 1, 2, 3].map(d => `<rect x="${x - 32 + d * 16}" y="236" width="16" height="16" fill="${COLOR.x[0]}" stroke="${COLOR.x[1]}"/>`).join("") + sym(x + 44, 244, `x_${i + 1}`, 26);
+    // q, k, v。② 以降は、選んだ単語の q だけを残す
+    let body = "";
+    [["q", -30, Q], ["k", 0, K], ["v", 30, V]].forEach(([type, dx, data]) => {
+      if (type === "q" && step > 1 && i !== q) return;
+      body += vector(x + dx, 156, type, step > 1 ? data[i] : null) + sym(x + dx, 224, type, 24);
+    });
+    s += step === 1 ? pop(.3 + i * .6, body) : body;
+  });
+  if (step === 1) {
+    s += `<g class="slide">` + [["Q", -46], ["K", 0], ["V", 46]].map(([n, dx]) =>
+      `<rect x="${col(0) + dx - 21}" y="107" width="42" height="34" rx="4" fill="${COLOR[n.toLowerCase()][0]}" stroke="${COLOR[n.toLowerCase()][1]}" stroke-width="2"/>` + sym(col(0) + dx, 123, `W^${n}`, 40)).join("") + `</g>`;
+    return s;
+  }
+  // 選んだ単語の q と各単語の k を比べる
+  if (step <= 3) {
+    const div = step === 3;
+    WORDS.forEach((_, i) => {
+      const x = col(i), r = raw(q)[i], on = i === focus;
+      s += `<path class="${on ? "flow" : ""}" d="M${qx - 30} 154Q${(qx - 30 + x) / 2} ${96 - Math.abs(i - q) * 5} ${x} 154" fill="none" stroke="${COLOR.q[1]}" stroke-width="${on ? 3 : 1}" opacity="${on ? 1 : .3}"/>` +
+        pop(i * .15, `<g class="pick" data-focus="${i}" tabindex="0" role="button" aria-label="「${WORDS[i]}」との計算式を表示"><rect class="box" x="${x - 28}" y="46" width="56" height="28" rx="5" fill="#fff" stroke="${on ? COLOR.q[1] : "#888"}" stroke-width="${on ? 3 : 1}"/><text x="${x}" y="66">${div ? (r / Math.sqrt(DK)).toFixed(1) : r}</text></g>`);
+    });
+    const terms = Q[q].map((a, d) => `${a}\\times${K[focus][d]}`).join("+");
+    const name = `q_{\\text{${WORDS[q]}}} \\cdot k_{\\text{${WORDS[focus]}}}`;
+    s += formula(div ? `\\dfrac{${name}}{\\sqrt{d_k}} = \\dfrac{${raw(q)[focus]}}{${Math.sqrt(DK)}} = ${(raw(q)[focus] / Math.sqrt(DK)).toFixed(1)}` : `${name} = ${terms} = ${raw(q)[focus]}`);
+  }
+  if (step === 4) {
+    const scores = raw(q).map(v => (v / Math.sqrt(DK)).toFixed(1));
+    s += formula(`\\mathrm{softmax}([${scores.join(",\\,")}])`) +
+      `<text x="380" y="62" style="font-size:16px">↓</text>`;
+  }
+  // 重み
+  if (step === 4 || step === 5) a.forEach((w, i) => {
+    const x = col(i), h = Math.max(2, w * 42);
+    s += `<rect x="${x - 18}" y="${148 - h}" width="36" height="${h}" fill="${COLOR.q[1]}" opacity="${.35 + w * .65}"/><text x="${x}" y="${142 - h}" style="font-size:15px">${percent(w)}</text>`;
+  });
+  if (step === 5) {
+    // 重みの分だけ濃い v が、新しい埋め込み z に集まる
+    a.forEach((w, i) => {
+      s += `<path class="flow" d="M${col(i)} ${124 - w * 42}L${qx} 66" fill="none" stroke="${COLOR.v[1]}" stroke-width="${1 + w * 9}" opacity="${.15 + w * .75}"/>`;
+    });
+    a.forEach((w, i) => {
+      s += `<g class="fly" style="--dx:${col(i) + 30 - qx}px;--dy:148px;animation-delay:${i * .12}s">${vector(qx, 8, "v", null, w)}</g>`;
+    });
+    s += `<g class="pop" style="animation-delay:1.3s">${vector(qx, 8, "z", newEmbedding().map(v => v.toFixed(1)))}</g>` + sym(qx + 36, 36, "z", 30);
+  }
+  // 出力:1 単語ずつ、他の単語を参照 → 文脈を集める → 表現を更新する
+  if (step === 6) {
+    s += `<text x="26" y="28" style="font-size:14px;fill:#666">層</text><text x="26" y="48" style="font-size:14px;fill:#666">k+1</text>` +
+      `<text x="24" y="192" style="font-size:14px;fill:#666">層 k</text>`;
+    WORDS.forEach((_, i) => {
+      const x = col(i), ready = cur === null || i <= cur, now = cur === i;
+      let body = vector(x, 8, "z", ready ? newEmbedding(i).map(v => v.toFixed(1)) : null, ready ? 1 : .15) + sym(x + 30, 36, `z_${i + 1}`, 30);
+      if (now || (cur === null && i === q)) body += `<rect x="${x - 16}" y="5" width="32" height="62" rx="4" fill="none" stroke="#a53cc0" stroke-width="2.5"/>`;
+      s += now ? pop(1.2, body) : body;
+      if (cur === null) s += `<path d="M${x} 152V70" fill="none" stroke="${COLOR.z[1]}" stroke-width="${i === q ? 3 : 1.5}" marker-end="url(#up)"/>`;
+    });
+    if (cur !== null) {
+      const x = col(cur);
+      a.forEach((w, i) => {
+        const xi = col(i), h = Math.max(2, w * 34), top = 130 - h;
+        s += `<path class="flow" d="M${x - 30} 154Q${(x - 30 + xi) / 2} 134 ${xi} 154" fill="none" stroke="${COLOR.q[1]}" stroke-width="1.3"/>` +
+          pop(.35, `<rect x="${xi - 18}" y="${top}" width="36" height="${h}" fill="${COLOR.q[1]}" opacity="${.35 + w * .65}"/><text x="${xi}" y="${top - 4}" style="font-size:13px">${percent(w)}</text>`) +
+          // 自分の列の線は、矢印と重なるので枠の中心へ直接つなぐ
+          pop(.75, `<path d="M${xi} ${top - 18}L${x} 84" fill="none" stroke="#888" stroke-width="${1 + w * 4}" stroke-dasharray="3 3" opacity="${.25 + w * .75}"/>`);
+      });
+      s += pop(1, `<path class="flow" d="M${x} 84V70" fill="none" stroke="${COLOR.z[1]}" stroke-width="3" marker-end="url(#up)"/><circle cx="${x}" cy="84" r="5" fill="${COLOR.z[1]}"/>`);
+    }
+  }
+  if (step === 6) s = `<defs><marker id="up" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${COLOR.z[1]}"/></marker></defs>` + s;
+  return s;
+}
+
+const newEmbedding = (i = q) => V[0].map((_, d) => weights(i).reduce((s, w, j) => s + w * V[j][d], 0));
+
+function drawMatrix() {
+  const x0 = 134, y0 = 40, c = 36, vx = 430, zx = 600, w = 32;
+  const cells = (x, y, values, type) => values.map((v, d) => `<rect x="${x + d * w}" y="${y}" width="${w}" height="${c}" fill="${COLOR[type][0]}" stroke="${COLOR[type][1]}"/><text x="${x + d * w + w / 2}" y="${y + 23}" style="font-size:12.5px">${values[d]}</text>`).join("");
+  let s = "";
+  WORDS.forEach((word, j) => s += `<text x="${x0 + j * c + c / 2}" y="34" style="font-size:11.5px">${word}</text>`);
+  s += sym(x0 - 64, 22, "\\text{Query}\\backslash\\text{Key}", 120) + sym(vx + w * 2, 22, "V", 40) + sym(zx + w * 2, 22, "Z", 40) +
+    sym((x0 + c * 7 + vx) / 2, y0 + c * 3.5, "\\times", 30) + sym((vx + w * 4 + zx) / 2, y0 + c * 3.5, "=", 30);
+  WORDS.forEach((_, i) => {
+    const y = y0 + i * c;
+    s += wordBox(i, x0 - 48, y + 3, 84, c - 6);
+    s += weights(i).map((v, j) =>
+      `<rect x="${x0 + j * c}" y="${y}" width="${c}" height="${c}" fill="#7b3fa0" fill-opacity="${v}" stroke="#ccc"/>` +
+      (v >= .005 ? `<text x="${x0 + j * c + c / 2}" y="${y + 23}" style="font-size:12px;fill:${v > .5 ? "#fff" : "#222"}">${percent(v)}</text>` : "")).join("");
+    s += cells(vx, y, V[i], "v") + pop(.2 + i * .25, cells(zx, y, newEmbedding(i).map(v => v.toFixed(1)), "z"));
+  });
+  // 選んだ単語の行
+  s += [[x0, c * 7], [zx, w * 4]].map(([x, width]) => `<rect x="${x}" y="${y0 + q * c}" width="${width}" height="${c}" fill="none" stroke="#a53cc0" stroke-width="3"/>`).join("");
+  return s;
+}
+
+function note() {
+  const name = `「${WORDS[q]}」`, best = WORDS[weights(q).indexOf(Math.max(...weights(q)))];
+  if (matrix) return `すべての単語の計算を、行列でまとめて行います:${tex(`Z = \\mathrm{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V`)}`;
+  return [
+    `各単語の埋め込み ${tex("x_i")} に ${tex("W^Q, W^K, W^V")} を掛けて、${tex("q_i, k_i, v_i")} を作ります。行列はすべての単語で共通です。`,
+    `${name}の ${tex("q")} と、自分を含むすべての単語の ${tex("k_j")} の内積を求めます。同じ段どうしを掛けて足した値で、大きいほど関連が強いことを表します。`,
+    `内積を ${tex("\\sqrt{d_k}")} で割ります(この例では ${tex("d_k = 4")}、${tex("\\sqrt{d_k} = 2")})。`,
+    `総和が 1 になる重みに変換します:${tex("a_j = \\mathrm{softmax}\\left(q \\cdot k_j / \\sqrt{d_k}\\right)")}<br>${name}は「${best}」に最も注目しています。`,
+    `${tex("v_j")} を重みの分だけ足し合わせます:${tex("z = \\sum_j a_j v_j")}<br>${tex("z")} の 1 段目:${tex(weights(q).map((w, j) => `${w.toFixed(2)}\\times${V[j][0]}`).join("+") + `=${newEmbedding()[0].toFixed(1)}`)}`,
+    cur === null ? `すべての単語で同じ計算を行います。出力 ${tex("z_i")} は、文全体との関連性を反映した新しい埋め込みです。`
+      : `${name}:ほかの単語を参照し、文脈を集めて、自分の表現を更新します(層 k → 層 k+1)。`,
+  ][step - 1];
+}
+
+function render() {
+  $("net").innerHTML = matrix ? drawMatrix() : drawOne();
+  $("note").innerHTML = note();
+  [...$("steps").children].forEach((b, i) => { b.setAttribute("aria-pressed", !matrix && i === step - 1); b.disabled = matrix; });
+  $("play").disabled = matrix;
+  $("play").textContent = timer || cycle ? "停止" : "自動再生";
+  $("one").setAttribute("aria-pressed", !matrix);
+  $("mat").setAttribute("aria-pressed", matrix);
+}
+function stop() {
+  clearInterval(timer); timer = null;
+  clearInterval(cycle); cycle = null;
+  if (cur !== null) { cur = null; q = chosen; }
+}
+// ⑥ の再生:先頭の単語から順に表現を更新し、最後に全体を表示する
+function playOutput() {
+  cur = q = 0;
+  render();
+  cycle = setInterval(() => {
+    if (cur < WORDS.length - 1) q = ++cur;
+    else { stop(); }
+    render();
+  }, 2400);
+}
+
+STEPS.forEach((label, i) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => { stop(); step = i + 1; if (step === 6) playOutput(); else render(); };
+  $("steps").appendChild(b);
+});
+$("one").onclick = () => { matrix = false; render(); };
+$("mat").onclick = () => { stop(); matrix = true; render(); };
+$("play").onclick = () => {
+  if (timer || cycle) { stop(); return render(); }
+  stop();
+  step = 1;
+  timer = setInterval(() => {
+    step++;
+    if (step >= 6) { stop(); playOutput(); } else render();
+  }, 4500);
+  render();
+};
+function choose(e) {
+  const f = e.target.closest("[data-focus]");
+  if (f) { focus = +f.dataset.focus; render(); return true; }
+  const g = e.target.closest("[data-word]");
+  if (!g) return false;
+  stop();
+  q = chosen = +g.dataset.word;
+  focus = raw(q).indexOf(Math.max(...raw(q)));
+  render();
+  return true;
+}
+$("net").onclick = choose;
+$("net").onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && choose(e)) { e.preventDefault(); } };
+render();
+</script>
+</body>
+</html>
