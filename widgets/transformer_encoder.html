@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>エンコード層の計算(Add&amp;Norm)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.5 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
+  button { font: inherit; font-size: 13.5px; padding: 1px 8px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  button:disabled { opacity: .35; cursor: default; }
+  .main { display: flex; gap: 12px; align-items: flex-start; }
+  svg { display: block; flex: 0 0 62%; width: 62%; height: auto; }
+  #note { flex: 1; padding-top: 6px; font-size: 15px; }
+  @media (max-width: 640px) { .main { flex-direction: column; } svg { flex: none; width: 100%; } }
+  svg text { text-anchor: middle; fill: #222; font-size: 14px; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; font-size: 16px; }
+  .line { fill: none; stroke: #555; stroke-width: 2; marker-end: url(#f); }
+  .line.skip { stroke-dasharray: 6 4; stroke-width: 1.8; }
+  .box { stroke: #222; stroke-width: 1.5; }
+  .todo { opacity: .12; }
+  .now { animation: in .35s both; }
+  .now .line { stroke-width: 3.4; }
+  .now .line.skip { stroke-dasharray: 8 4; animation: flow .6s linear infinite; }
+  .now .box { stroke-width: 3; }
+  @keyframes in { from { opacity: .12; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -12; } }
+</style>
+</head>
+<body>
+<div class="bar"><span class="bar" id="steps" style="margin:0"></span><button id="all">全体</button><button id="play">自動再生</button></div>
+<div class="main">
+  <svg id="net" viewBox="0 0 470 410" role="img" aria-label="エンコード層の計算の流れ"></svg>
+  <div id="note" aria-live="polite"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const sym = (cx, cy, src, w = 40) => `<foreignObject x="${cx - w / 2}" y="${cy - 14}" width="${w}" height="28"><div class="math">${tex(src)}</div></foreignObject>`;
+
+// ---- 説明用の数値(2 トークン、4 次元)。表示する値はすべてここから計算する ----
+const TOKENS = ["Thinking", "Machines"];
+const E = [[0.3, -0.5, 0.8, 0.1], [-0.6, 0.4, 0.2, 0.7]];     // トークン埋め込み
+const P = [[0, 1, 0, 1], [0.8, 0.5, 0, 1]];                    // 位置エンコーディング
+const A = [[0.7, 0.3], [0.4, 0.6]];                            // Attention Weight
+const V = [[0.5, -0.2, 0.6, 0.3], [-0.4, 0.8, 0.1, 0.5]];      // Value
+const W1 = [[0.5, 0.1, -0.2, 0.3], [-0.3, 0.7, 0.4, -0.1], [0.2, -0.4, 0.6, 0.2], [0.8, 0.2, -0.1, 0.4], [-0.6, 0.3, 0.5, -0.2], [0.1, -0.5, 0.3, 0.6]];
+const W2 = [[0.4, 0.2, -0.1, 0.3, 0.2, 0.1], [-0.2, 0.5, 0.3, 0.1, -0.4, 0.2], [0.1, -0.3, 0.4, -0.2, 0.3, 0.5], [0.3, 0.1, -0.2, 0.5, 0.1, -0.3]];
+
+const add = (u, v) => u.map((a, d) => a + v[d]);
+const dot = (u, v) => u.reduce((s, a, d) => s + a * v[d], 0);
+const stats = v => { const m = v.reduce((a, b) => a + b) / v.length; return [m, Math.sqrt(v.reduce((s, a) => s + (a - m) ** 2, 0) / v.length)]; };
+const norm = v => { const [m, sd] = stats(v); return v.map(a => (a - m) / Math.sqrt(sd * sd + 1e-5)); };
+const ffn = u => W2.map(row => dot(row, W1.map(r => Math.max(0, dot(r, u)))));
+
+const X = E.map((e, i) => add(e, P[i]));
+const Z = A.map(row => V[0].map((_, d) => row.reduce((s, w, j) => s + w * V[j][d], 0)));
+const S1 = X.map((x, i) => add(x, Z[i]));
+const U = S1.map(norm);
+const F = U.map(ffn);
+const S2 = U.map((u, i) => add(u, F[i]));
+const H = S2.map(norm);
+
+// ---- 描画 ----
+const COLOR = { e: ["#d4f0d0", "#3f9a3a"], x: ["#a5e6a0", "#3f9a3a"], z: ["#ffb3d9", "#d6408a"], s: ["#eef3c0", "#8aa800"], u: ["#d9ec9a", "#8aa800"], f: ["#b3d9ff", "#2f7fd0"], h: ["#8fd68a", "#3f9a3a"] };
+const CX = [160, 350], CW = 26, CH = 15;
+const part = (step, phase, body) => `<g data-step="${step}" data-phase="${phase}">${body}</g>`;
+const vec = (cx, y, v, type) => v.map((a, d) => `<rect x="${cx - 2 * CW + d * CW}" y="${y}" width="${CW}" height="${CH}" fill="${COLOR[type][0]}" stroke="${COLOR[type][1]}"/><text x="${cx - 2 * CW + d * CW + CW / 2}" y="${y + 11.5}" style="font-size:10.5px">${a.toFixed(1)}</text>`).join("");
+const label = (i, y, src) => sym(CX[i] + 2 * CW + 18, y + CH / 2, src, 36);
+const arrow = (d, cls = "") => `<path class="line ${cls}" d="${d}"/>`;
+const box = (x1, x2, y, h, fill, stroke = "#222", extra = "") => `<rect class="box" x="${x1}" y="${y}" width="${x2 - x1}" height="${h}" rx="6" style="fill:${fill};stroke:${stroke}${extra}"/>`;
+const each = f => CX.map((c, i) => f(c, i)).join("");
+
+// 縦の位置(上から)
+const Y = { h: 0, an2: 32, f: 72, ffn: 98, u: 146, an1: 178, z: 220, sa: 248, x: 294, plus: 344, e: 366, word: 402 };
+
+let s = `<defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>`;
+
+// 0: 枠とトークン
+s += part(0, 0, `<rect x="24" y="18" width="424" height="302" rx="22" fill="none" stroke="#8fbc8f" stroke-width="3"/>` +
+  `<text x="11" y="170" transform="rotate(-90 11 170)" style="fill:#6a9f6a;font-size:12px">ENCODER #1</text>` +
+  each((c, i) => `<text x="${c}" y="${Y.word}" style="fill:#3f9a3a;font-weight:bold;font-size:16px">${TOKENS[i]}</text>`));
+// 1: 埋め込み + 位置エンコーディング
+s += part(1, 0, each((c, i) => vec(c, Y.e, E[i], "e") + label(i, Y.e, `e_${i + 1}`) + arrow(`M${c} ${Y.e}V${Y.plus + 12}`)));
+s += part(1, 1, each(c => `<circle cx="${c}" cy="${Y.plus}" r="10" fill="#fff" stroke="#444" stroke-width="2"/><path d="M${c - 5} ${Y.plus}H${c + 5}M${c} ${Y.plus - 5}V${Y.plus + 5}" stroke="#444" stroke-width="2"/>`) +
+  `<text x="${CX[0] - 18}" y="${Y.plus - 2}" style="text-anchor:end;font-size:10px;fill:#666">POSITIONAL</text><text x="${CX[0] - 18}" y="${Y.plus + 10}" style="text-anchor:end;font-size:10px;fill:#666">ENCODING</text>`);
+s += part(1, 2, each((c, i) => arrow(`M${c} ${Y.plus - 10}V${Y.x + CH + 2}`) + vec(c, Y.x, X[i], "x") + label(i, Y.x, `x_${i + 1}`)));
+// 2: Self-Attention
+s += part(2, 0, each(c => arrow(`M${c} ${Y.x}V${Y.sa + 26}`)) + box(70, 440, Y.sa, 24, "#fdebd8") + `<text x="255" y="${Y.sa + 17}">Self-Attention</text>`);
+s += part(2, 1, each((c, i) => arrow(`M${c} ${Y.sa}V${Y.z + CH + 2}`) + vec(c, Y.z, Z[i], "z") + label(i, Y.z, `z_${i + 1}`)));
+// 3: 残差接続(Add)
+s += part(3, 0, `<path class="line skip" d="M${CX[1]} ${Y.x - 10}H44V${Y.an1 + 14}H68"/><circle cx="${CX[0]}" cy="${Y.x - 10}" r="3.5" fill="#555"/>`);
+s += part(3, 1, each(c => arrow(`M${c} ${Y.z}V${Y.an1 + 30}`)) + box(70, 440, Y.an1, 28, "#fff", "#99cc00") + `<text x="255" y="${Y.an1 + 18}" style="fill:#6c8f00;font-weight:bold;font-size:12px">Add&amp;Norm</text>`);
+s += part(3, 2, each((c, i) => vec(c, Y.an1 + 6, S1[i], "s")));
+// 4: レイヤ正規化(Norm)
+s += part(4, 0, box(70, 440, Y.an1, 28, "none", "#99cc00"));
+s += part(4, 1, each((c, i) => arrow(`M${c} ${Y.an1}V${Y.u + CH + 2}`) + vec(c, Y.u, U[i], "u") + label(i, Y.u, `u_${i + 1}`)));
+// 5: Feed Forward
+s += part(5, 0, each(c => arrow(`M${c} ${Y.u}V${Y.ffn + 28}`)) + each(c => box(c - 70, c + 70, Y.ffn, 24, "#e3f0fb") + `<text x="${c}" y="${Y.ffn + 17}">Feed Forward</text>`));
+s += part(5, 1, each((c, i) => arrow(`M${c} ${Y.ffn}V${Y.f + CH + 2}`) + vec(c, Y.f, F[i], "f") + label(i, Y.f, `f_${i + 1}`)));
+// 6: 残差接続(Add)
+s += part(6, 0, `<path class="line skip" d="M${CX[1]} ${Y.u - 10}H44V${Y.an2 + 14}H68"/><circle cx="${CX[0]}" cy="${Y.u - 10}" r="3.5" fill="#555"/>`);
+s += part(6, 1, each(c => arrow(`M${c} ${Y.f}V${Y.an2 + 30}`)) + box(70, 440, Y.an2, 28, "#e6f5cf", "#99cc00") + `<text x="255" y="${Y.an2 + 18}" style="fill:#6c8f00;font-weight:bold;font-size:12px">Add&amp;Norm</text>`);
+s += part(6, 2, each((c, i) => vec(c, Y.an2 + 6, S2[i], "s")));
+// 7: レイヤ正規化 → 出力
+s += part(7, 0, box(70, 440, Y.an2, 28, "none", "#99cc00"));
+s += part(7, 1, each((c, i) => arrow(`M${c} ${Y.an2}V${Y.h + CH + 2}`) + vec(c, Y.h, H[i], "h") + label(i, Y.h, `h_${i + 1}`)));
+$("net").innerHTML = s;
+
+// ---- 説明 ----
+const f1 = v => "[" + v.map(a => a.toFixed(1)).join(", ") + "]";
+const [m1, sd1] = stats(S1[0]);
+const STEPS = ["① 入力", "② Self-Attention", "③ Add", "④ Norm", "⑤ Feed Forward", "⑥ Add", "⑦ Norm"];
+const NOTE = [
+  `トークン埋め込み ${tex("e_i")} に位置エンコーディングを足して、エンコード層への入力 ${tex("x_i")} を作ります。`,
+  `Self-Attention が、すべてのトークンを参照して ${tex("z_i")} を求めます。出力は入力と同じサイズです。`,
+  `<b>残差接続</b>:Self-Attention の入力 ${tex("x_i")} を、出力 ${tex("z_i")} に足します(破線)。<br>${tex("x_i + z_i")}`,
+  `<b>レイヤ正規化</b>:各ベクトルの要素の平均を 0、分散を 1 にそろえます。<br>${tex("u_i = \\mathrm{LayerNorm}(x_i + z_i)")}<br>例:「${TOKENS[0]}」の ${tex("x+z")} は平均 ${m1.toFixed(2)}、標準偏差 ${sd1.toFixed(2)} → 正規化後は平均 0、標準偏差 1 になります。`,
+  `<b>Feed Forward</b>:各トークンのベクトルを、独立に、同じ重みで処理します。<br>${tex("f_i = W_2\\,\\mathrm{ReLU}(W_1 u_i + b_1) + b_2")}`,
+  `<b>残差接続</b>:Feed Forward の入力 ${tex("u_i")} を、出力 ${tex("f_i")} に足します(破線)。<br>${tex("u_i + f_i")}`,
+  `<b>レイヤ正規化</b>で、出力 ${tex("h_i")} が得られます。<br>${tex("h_i = \\mathrm{LayerNorm}(u_i + f_i)")}<br>${tex("h_i")} は入力 ${tex("x_i")} と同じサイズで、次のエンコード層の入力になります。`,
+];
+const ALL_NOTE = `エンコード層は、<b>Self-Attention</b> と <b>Feed Forward</b> の 2 つの処理から成り、それぞれの後に Add&amp;Norm(残差接続 + レイヤ正規化)が入ります。<br>ボタンを押すと、1 段ずつ確認できます。`;
+
+// ---- 操作 ----
+const LAST = NOTE.length;
+let t = LAST, timer = null, shown = false;   // shown:ステップを選んだか(false は全体表示)
+const parts = [...$("net").querySelectorAll("[data-step]")];
+
+function render() {
+  parts.forEach(el => {
+    const step = +el.dataset.step;
+    el.classList.remove("todo", "now");
+    void el.getBoundingClientRect();   // アニメーションを最初からやり直す
+    if (!shown) return;
+    if (step > t) el.classList.add("todo");
+    else if (step === t) { el.style.animationDelay = `${el.dataset.phase * 0.25}s`; el.classList.add("now"); }
+  });
+  $("note").innerHTML = shown ? NOTE[t - 1] : ALL_NOTE;
+  [...$("steps").children].forEach((b, i) => b.setAttribute("aria-pressed", shown && i === t - 1));
+  $("all").setAttribute("aria-pressed", !shown);
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+function go(k) { t = k; shown = true; render(); }
+
+STEPS.forEach((label, i) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => { stop(); go(i + 1); };
+  $("steps").appendChild(b);
+});
+$("all").onclick = () => { stop(); shown = false; render(); };
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  go(1);
+  timer = setInterval(() => { if (t >= LAST) { stop(); render(); } else go(t + 1); }, 3200);
+};
+render();
+</script>
+</body>
+</html>

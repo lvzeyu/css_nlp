@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi-Head Attention</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.5 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
+  button { font: inherit; font-size: 13.5px; padding: 1px 8px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  .main { display: flex; gap: 12px; align-items: flex-start; }
+  svg { display: block; flex: 0 0 62%; width: 62%; height: auto; }
+  #note { flex: 1; padding-top: 6px; font-size: 15px; }
+  @media (max-width: 640px) { .main { flex-direction: column; } svg { flex: none; width: 100%; } }
+  svg text { text-anchor: middle; fill: #222; font-size: 13px; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; font-size: 15px; }
+  .pop { animation: pop .45s both; }
+  .flow { stroke-dasharray: 7 4; animation: flow .7s linear infinite; }
+  @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -11; } }
+</style>
+</head>
+<body>
+<div class="bar"><span class="bar" id="steps" style="margin:0"></span><button id="play">自動再生</button></div>
+<div class="main">
+  <svg id="net" viewBox="0 0 500 420" role="img" aria-label="Multi-Head Attentionの計算の流れ"></svg>
+  <div id="note" aria-live="polite"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const WORDS = ["I", "saw", "cat", "on", "mat", "<eos>"], Q = 2;      // Query は「cat」
+// 説明用:ヘッドごとの Attention Weight(Query = cat、各行の総和は 1)
+const W = [[.08, .62, .12, .08, .06, .04], [.07, .08, .60, .12, .09, .04], [.70, .06, .10, .05, .07, .02], [.04, .05, .10, .15, .62, .04]];
+const HC = ["#2f9fd3", "#9a62b0", "#e3b21a", "#d63a3a"];            // ヘッドの色
+const HL = ["#bfe3f5", "#e0c9ea", "#fbe9a8", "#f5bcbc"];
+const X = i => 38 + i * 40;
+const STEPS = ["① 入力", "② head 1", "③ head 2", "④ head 3", "⑤ head 4", "⑥ 連結", "⑦ 線形層", "⑧ 出力"];
+const word = i => WORDS[i].replace("<", "&lt;").replace(">", "&gt;");
+
+const pop = (on, delay, body) => on ? `<g class="pop" style="animation-delay:${delay}s">${body}</g>` : body;
+const sym = (cx, cy, src, w = 40) => `<foreignObject x="${cx - w / 2}" y="${cy - 14}" width="${w}" height="28"><div class="math">${tex(src)}</div></foreignObject>`;
+const line = (x1, y1, x2, y2, color, w = 1.8, extra = "", arrow = true) => `<path d="M${x1} ${y1}L${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${w}" ${extra}${arrow ? ` marker-end="url(#m-${color.slice(1)})"` : ""}/>`;
+// 縦長のベクトル。n 個の丸が入る。shade で丸の濃さを変える
+function vec(cx, top, n, { stroke = "#222", fill = "#e8f5e2", dot = "#6cc36a", seed = 0, sw = 2, op = 1, colors } = {}) {
+  const h = n * 12 + 8;
+  let s = `<g opacity="${op}"><rect x="${cx - 9}" y="${top}" width="18" height="${h}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  for (let d = 0; d < n; d++) s += `<circle cx="${cx}" cy="${top + 10 + d * 12}" r="4.4" fill="${colors ? colors[d] : dot}" fill-opacity="${.35 + ((seed * 7 + d * 5) % 6) / 8}" stroke="${colors ? colors[d] : dot}" stroke-width=".8"/>`;
+  return s + "</g>";
+}
+
+function draw(t, animate) {
+  const c = Math.min(Math.max(t - 1, 1), 4);      // いま計算しているヘッド(⑥以降は最後のヘッド)
+  const hc = k => 186 - (c - k) * 36;             // head k の出力ベクトルの中心の y
+  let s = `<defs>${["#222", "#555", "#6cc36a", ...HC].map(col => `<marker id="m-${col.slice(1)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${col}"/></marker>`).join("")}</defs>`;
+
+  // 上段:出力(更新後の埋め込み)。「cat」の位置だけが更新される
+  WORDS.forEach((w, i) => {
+    const q = i === Q;
+    s += `<text x="${X(i)}" y="11" style="font-size:11px;fill:${q ? "#222" : "#bbb"}">${word(i)}</text>` +
+      vec(X(i), 16, 3, { stroke: q ? "#222" : "#ccc", fill: t === 8 && q ? "#dcdcdc" : "#fff", dot: t === 8 && q ? "#888" : "#bcd9b8", seed: i, sw: q ? 2.5 : 1.5, op: q ? 1 : .6 });
+  });
+  s += `<rect x="8" y="58" width="484" height="260" rx="6" fill="#f6f6f1" stroke="#ddd"/><text x="484" y="310" style="text-anchor:end;font-size:15px;fill:#aaa">Multi-Head Attention</text>`;
+
+  // 下段:入力。Query の「cat」は持ち上げて表示する
+  WORDS.forEach((w, i) => {
+    const q = i === Q, top = q ? 326 : 350;
+    s += vec(X(i), top, 3, { seed: i + 3 }) + line(X(i), 396, X(i), top + 44 + 2, "#555", 1.8) +
+      `<text x="${X(i)}" y="410" style="font-weight:${q ? "bold" : "normal"}">${word(i)}</text>`;
+    s += line(X(i), top, X(i), 322, "#6cc36a", 2);
+  });
+
+  // ヘッドごとの計算(いまのヘッドだけ表示)
+  const on = t >= 2, now = k => animate && t === k + 1;
+  if (on) {
+    const a = W[c - 1], col = HC[c - 1], fresh = animate && t >= 2 && t <= 5;
+    let body = "";
+    WORDS.forEach((w, i) => {
+      body += line(X(Q), 326, X(i), 305, col, 1.2) + `<circle cx="${X(i)}" cy="300" r="4.5" fill="#fff" stroke="${col}" stroke-width="1.8"/>` +
+        line(X(i), 296, X(i), 291, "#555", 1.5);
+    });
+    body += `<rect x="14" y="266" width="248" height="22" rx="3" fill="#fff" stroke="#ddd"/><text x="138" y="282" style="font-size:13px">softmax</text>`;
+    WORDS.forEach((w, i) => {
+      const h = Math.max(3, a[i] * 66);
+      body += line(X(i), 266, X(i), 261, "#555", 1.5) + `<rect x="${X(i) - 11}" y="${258 - h}" width="22" height="${h}" fill="${HL[c - 1]}" stroke="${col}"/>` +
+        `<text x="${X(i)}" y="${253 - h}" style="font-size:10px">${Math.round(a[i] * 100)}%</text>`;
+    });
+    body += `<path d="M14 258H262" stroke="${col}" stroke-width="2"/>`;
+    // 重み付き和 → head の出力
+    WORDS.forEach((w, i) => { body += `<path d="M${X(i)} ${258 - Math.max(3, a[i] * 66)}L${X(Q)} ${hc(c) + 15}" fill="none" stroke="#777" stroke-width="1.2" stroke-dasharray="2 3"/>`; });
+    s += pop(fresh, 0.2, body);
+  }
+  // head の出力ベクトル(新しい head ほど下)
+  for (let k = 1; k <= c && t >= 2; k++) {
+    const body = `<text x="${X(Q) - 14}" y="${hc(k) + 6}" style="text-anchor:end;font-size:17px;fill:${HC[k - 1]}">head ${k}</text>` +
+      vec(X(Q), hc(k) - 16, 2, { stroke: "#222", fill: HL[k - 1], dot: HC[k - 1], seed: k, sw: 2 });
+    s += pop(animate && t === k + 1 && k === c && t <= 5, 0.5, body);
+  }
+  // ⑥ 連結
+  if (t >= 6) {
+    let body = vec(300, 80, 8, { fill: "#fff", colors: HC.flatMap(col => [col, col]), seed: 2 });
+    for (let k = 1; k <= 4; k++) body += line(127, hc(k), 291, 80 + 8 + (k - 1) * 25 + 12, HC[k - 1], 2);
+    body += `<text x="300" y="206" style="font-size:12px">連結</text>`;
+    s += pop(animate && t === 6, 0.2, body);
+  }
+  // ⑦ 線形層
+  if (t >= 7) {
+    s += pop(animate && t === 7, 0.2, line(310, 132, 388, 102, "#555", 2) + sym(346, 104, "\\times W^O", 56) + vec(398, 80, 3, { fill: "#eee", dot: "#888", seed: 4 }));
+  }
+  // ⑧ 出力
+  if (t >= 8) s += pop(animate && t === 8, 0.2, line(398, 80, 130, 52, "#555", 2.2));
+  return s;
+}
+
+const NOTE = [
+  `「cat」のベクトルを Query として、文中のすべての単語を参照します。<br>複数の<b>ヘッド</b>が、同じ入力から<b>独立に</b>計算します。`,
+  null, null, null, null,
+  `<b>連結</b>:すべてのヘッドの出力を並べて、1 つのベクトルにします。<br>${tex("\\mathrm{Concat}(O^{(1)}, \\dots, O^{(4)})")}`,
+  `<b>線形層</b>:連結したベクトルに ${tex("W^O")} を掛けて、元の埋め込みと同じサイズに戻します。`,
+  `これが「cat」の Multi-Head Attention の出力で、「cat」の新しい埋め込みになります。他の単語も同じように計算されます。<br>${tex("\\mathrm{MultiHead} = \\mathrm{Concat}(O^{(1)}, \\dots, O^{(M)})\\,W^O")}`,
+];
+function noteFor(t) {
+  if (t === 1 || t >= 6) return NOTE[t - 1];
+  const m = t - 1, a = W[m - 1], best = a.indexOf(Math.max(...a));
+  return `<b>head ${m}</b>:このヘッド専用の ${tex(`W^{Q(${m})}, W^{K(${m})}, W^{V(${m})}`)} で Query・Key・Value を作り、Attention を計算します。<br>` +
+    `${tex(`O^{(${m})} = \\mathrm{Attention}(Q^{(${m})}, K^{(${m})}, V^{(${m})})`)}<br>` +
+    (m === 1 ? "" : "ヘッドごとに重みが異なるので、注目する単語が変わります。<br>") +
+    `「cat」は「${WORDS[best].replace("<", "&lt;")}」に ${Math.round(a[best] * 100)}% の重みを置いています。`;
+}
+
+let t = 8, timer = null, animate = false;
+function render() {
+  $("net").innerHTML = draw(t, animate);
+  $("note").innerHTML = noteFor(t);
+  [...$("steps").children].forEach((b, i) => b.setAttribute("aria-pressed", i === t - 1));
+  $("play").textContent = timer ? "停止" : "自動再生";
+}
+function stop() { clearInterval(timer); timer = null; }
+function go(k, anim = true) { t = k; animate = anim; render(); }
+
+STEPS.forEach((label, i) => {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => { stop(); go(i + 1); };
+  $("steps").appendChild(b);
+});
+$("play").onclick = () => {
+  if (timer) { stop(); return render(); }
+  go(1);
+  timer = setInterval(() => { if (t >= 8) { stop(); render(); } else go(t + 1); }, 3000);
+};
+render();
+</script>
+</body>
+</html>
