@@ -16,6 +16,7 @@
   .line.red { stroke: #c00000; stroke-width: 2.6; marker-end: url(#r); }
   .line.bus { marker-end: none; }
   .box { fill: #eee; stroke: #222; stroke-width: 1.5; }
+  .box.att { fill: #dbe8f7; stroke: #2867b8; }
   .todo { opacity: .14; }
   .now { animation: in .35s both; }
   .now .line { stroke-width: 3.6; stroke-dasharray: 9 4; animation: flow .6s linear infinite; }
@@ -42,14 +43,14 @@ const part = (step, phase, body) => `<g data-step="${step}" data-phase="${phase}
 const line = (d, cls = "") => `<path class="line ${cls}" d="${d}"/>`;
 const text = (x, y, s, style = "") => `<text x="${x}" y="${y}" style="${style}">${s}</text>`;
 const sym = (x, y, base, sub) => text(x, y, `${base}<tspan dy="4" style="font-size:12px">${sub}</tspan>`, "font-style:italic;font-size:20px");
-const box = (x, y, label) => `<rect class="box" x="${x - W}" y="${y}" width="${2 * W}" height="28" rx="4"/>` + text(x, y + 20, label, label === "LSTM" ? "" : "font-size:15.5px");
+const box = (x, y, label, cls = "") => `<rect class="box ${cls}" x="${x - W}" y="${y}" width="${2 * W}" height="28" rx="4"/>` + text(x, y + 20, label, label === "LSTM" ? "" : "font-size:15.5px");
 
 let s = `<defs>${[["f", "#555"], ["r", "#c00000"], ["c", "#2867b8"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="${id === "r" ? 10 : 8}" markerHeight="${id === "r" ? 10 : 8}" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>`;
 
 // Encoder から hs と h_t
 const AT = 100, LY = 176;
 s += part(0, 0, `<rect x="4" y="346" width="96" height="34" fill="#fff" stroke="#c00000" stroke-width="3"/>` + text(52, 369, "Encoder", "fill:#c00000;font-size:19px"));
-s += part(0, 1, line(`M20 346V114H${col(0) - W - 1}`, "red") + line(`M48 114V82H${col(N - 1) - 55}`, "red bus") +
+s += part(0, 1, line(`M20 346V114H${col(0) - W - 1}`, "red") + line(`M48 114V74H${col(N - 1) - 55}`, "red bus") +
   text(25, 142, "hs:", "text-anchor:start;fill:#c00000;font-size:19px") + text(25, 158, "各時点の", "text-anchor:start;fill:#c00000;font-size:12.5px") + text(25, 173, "隠れ状態", "text-anchor:start;fill:#c00000;font-size:12.5px"));
 s += part(0, 1, line(`M80 346V${LY + 14}H${col(0) - W - 1}`) +
   text(86, 324, 'h<tspan dy="4" style="font-size:12px">t</tspan><tspan dy="-4">:最後の</tspan>', "text-anchor:start;font-size:14px") + text(86, 341, "隠れ状態", "text-anchor:start;font-size:14px"));
@@ -65,12 +66,11 @@ for (let i = 0; i < N; i++) {
   s += part(k, 5, line(last ? `M${x + W} 190H${fork}V152H${x}V130` : `M${fork} 197V190A6 6 0 0 0 ${fork} 178V152H${x}V130`));
   if (!last) s += part(k, 5, line(`M${x + W} 184H${col(k) - W - 1}`) + line(`M${x + W} 197H${col(k) - W - 1}`));
   // この時刻の Attention が hs を受け取る経路
-  s += part(k, 5, line(i ? `M20 346V114H48V82H${x - 55}V114H${x - W - 1}` : `M20 346V114H${x - W - 1}`, "red"));
-  s += part(k, 6, box(x, AT, "Attention"));
+  s += part(k, 5, line(i ? `M20 346V114H48V74H${x - 55}V114H${x - W - 1}` : `M20 346V114H${x - W - 1}`, "red"));
+  s += part(k, 6, box(x, AT, "Attention", "att"));
   s += part(k, 7, line(`M${x} ${AT}V66`) + sym(x, 58, "t", i));
-  // コンテキストベクトルは次の時刻の LSTM の入力へ
-  if (!last) s += part(k, 7, `<path class="line" d="M${x + W} ${AT + 14}H${x + 51}V218H${col(k) - 2}" style="stroke:#2867b8;stroke-width:2.4;marker-end:url(#c)"/>` +
-    (i ? "" : text(x + 61, 142, 'c<tspan dy="4" style="font-size:12px">t</tspan>', "font-style:italic;font-size:18px;fill:#2867b8")));
+  // コンテキストベクトルは、その時刻の出力にだけ使う
+  if (!last && !i) s += part(k, 7, text(x + 10, 94, 'c<tspan dy="4" style="font-size:12px">t</tspan>', "text-anchor:start;font-style:italic;font-size:17px;fill:#2867b8"));
   s += part(N + 1, 0, line(`M${x} 42L${415 + (x - 415) * 0.1} 20`));
 }
 s += part(N + 1, 1, text(415, 16, "Loss", "font-style:italic;font-size:21px"));

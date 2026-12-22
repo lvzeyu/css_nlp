@@ -175,7 +175,7 @@ function note() {
   const name = `「${WORDS[q]}」`, best = WORDS[weights(q).indexOf(Math.max(...weights(q)))];
   if (matrix) return `すべての単語の計算を、行列でまとめて行います:${tex(`Z = \\mathrm{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V`)}`;
   return [
-    `各単語の埋め込み ${tex("x_i")} に ${tex("W^Q, W^K, W^V")} を掛けて、${tex("q_i, k_i, v_i")} を作ります。行列はすべての単語で共通です。`,
+    `各単語の埋め込み ${tex("x_i")} に ${tex("W^Q, W^K, W^V")} を掛けて、${tex("q_i, k_i, v_i")} を作ります。行列はすべての単語で共通です。<br><b>Query</b>:何を探しているか　<b>Key</b>:どんな情報を持っているか(照合用)　<b>Value</b>:実際に渡す中身`,
     `${name}の ${tex("q")} と、自分を含むすべての単語の ${tex("k_j")} の内積を求めます。同じ段どうしを掛けて足した値で、大きいほど関連が強いことを表します。`,
     `内積を ${tex("\\sqrt{d_k}")} で割ります(この例では ${tex("d_k = 4")}、${tex("\\sqrt{d_k} = 2")})。`,
     `総和が 1 になる重みに変換します:${tex("a_j = \\mathrm{softmax}\\left(q \\cdot k_j / \\sqrt{d_k}\\right)")}<br>${name}は「${best}」に最も注目しています。`,

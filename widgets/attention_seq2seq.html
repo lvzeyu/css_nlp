@@ -52,7 +52,7 @@ let s = `<defs>${Object.entries(C).map(([k, c]) => `<marker id="m-${k}" viewBox=
 function column(cx, base, sub, inWord, outWord, inputLabel) {
   const ax = cx + 40, sx = cx - 50, AY = 116;
   s += part(base, 0, text(cx, 324, inWord) + line(`M${cx} 305V295`));
-  s += part(base, 1, box(cx, 262, base === 1 ? 130 : 200, 32) + text(cx, 284, inputLabel, "font-size:16px"));
+  s += part(base, 1, box(cx, 262, 130, 32) + text(cx, 284, inputLabel, "font-size:16px"));
   s += part(base, 2, line(`M${cx} 262V235`));
   s += part(base, 3, box(cx, 202, 130, 32) + text(cx, 225, "LSTM"));
   s += part(base, 4, line(`M${sx} 202V79`) + sym(sx - 22, 176, `s_${sub}`, 44));
@@ -63,26 +63,23 @@ function column(cx, base, sub, inWord, outWord, inputLabel) {
   s += part(base + 2, 1, line(`M${cx} 46V30`) + text(cx, 22, outWord, "font-size:20px"));
 }
 column(170, 1, "t", "&lt;eos&gt;", "ジョン", "Embedding");
-column(565, 5, "{t+1}", "ジョン", "は", "Embedding と結合");
+column(565, 5, "{t+1}", "ジョン", "は", "Embedding");
 
-// 次の時刻へ:コンテキストベクトル、LSTM の状態、出力した単語
-s += part(4, 0, line(`M210 92H404V210A8 8 0 0 1 404 226V278H463`, "blue", true, "stroke-width:4") + sym(424, 250, "c_t", 32));
-s += part(4, 1, line(`M235 218H498`) + text(300, 210, "LSTMの状態", "font-size:14px"));
-s += part(4, 2, line(`M205 16H352V319H535`, "dash", true, "stroke-dasharray:6 4;stroke-width:1.6"));
-s += part(8, 0, line(`M605 92H740`, "blue", true, "stroke-width:4") + text(708, 84, "次の時刻へ", "font-size:14px"));
+// 次の時刻へ:LSTM の状態、出力した単語(c_t は渡さない)
+s += part(4, 0, line(`M235 218H498`) + text(300, 210, "LSTMの状態", "font-size:14px"));
+s += part(4, 1, line(`M205 16H352V319H535`, "dash", true, "stroke-dasharray:6 4;stroke-width:1.6"));
 s += text(40, 250, "時刻 t", "font-size:15px;fill:#666") + text(720, 250, "時刻 t+1", "font-size:15px;fill:#666");
 $("net").innerHTML = s;
 
 const NOTE = [
-  `コンテキストベクトル ${tex("c_t")} が、次の時刻の LSTM の入力へ接続されます。`,
+  `各時刻の Attention レイヤは、その時刻の出力を決めるためだけにコンテキストベクトル ${tex("c_t")} を取り出します。`,
   `単語を LSTM に入力し、現在の隠れ状態 ${tex("s_t")} を求めます。`,
   `Attention レイヤは ${tex("s_t")} を使い、${tex("hs")} からコンテキストベクトル ${tex("c_t")} を取り出します。`,
   `${tex("s_t")} と ${tex("c_t")} を組み合わせて、「ジョン」を出力します。`,
-  `${tex("c_t")} は次の時刻へ送られ、出力した単語と一緒に LSTM へ入力されます。`,
-  `「ジョン」と ${tex("c_t")} を合わせて入力し、隠れ状態 ${tex("s_{t+1}")} を求めます。`,
-  `今の時刻の Attention が、新しいコンテキストベクトル ${tex("c_{t+1}")} を取り出します。`,
-  `${tex("s_{t+1}")} と ${tex("c_{t+1}")} を組み合わせて、「は」を出力します。`,
-  `${tex("c_{t+1}")} も同じように次の時刻へ送られます。これを繰り返して文を生成します。`,
+  `LSTM の状態 ${tex("s_t")} と、出力した単語が次の時刻へ送られます。${tex("c_t")} は次の時刻へは送られません。`,
+  `「ジョン」を入力し、隠れ状態 ${tex("s_{t+1}")} を求めます。`,
+  `今の時刻の Attention が、${tex("s_{t+1}")} を使って新しいコンテキストベクトル ${tex("c_{t+1}")} を取り出します。`,
+  `${tex("s_{t+1}")} と ${tex("c_{t+1}")} を組み合わせて、「は」を出力します。これを繰り返して文を生成します。`,
 ];
 const LAST = NOTE.length - 1;
 let t = 0, timer = null;   // t = 0 は全体表示
