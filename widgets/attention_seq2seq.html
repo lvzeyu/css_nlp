@@ -79,6 +79,7 @@ const NOTE = [
   `<b>「ジョン」に「は」が続く</b>今度は ${tex("s_{t+1}")} と ${tex("c_{t+1}")} から「は」を予測します。次は「は」を入力にして、同じ手順で訳文を伸ばしていきます。`,
 ];
 
+const LAST = NOTE.length - 1;
 let t = 0, timer = null;   // t = 0 は全体表示
 const parts = [...$("net").querySelectorAll("[data-step]")];
 
