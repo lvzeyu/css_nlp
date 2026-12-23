@@ -6,14 +6,9 @@
 <title>Attention出力を使ったタスク</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
-  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
-  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
-  svg { display: block; width: 100%; height: auto; margin: 4px 0; }
-  svg text { text-anchor: middle; fill: #222; font-size: 19px; }
   .math { display: flex; justify-content: center; align-items: center; height: 100%; font-size: 19px; }
   .flow { fill: none; stroke: #555; stroke-width: 2; stroke-dasharray: 8 5; animation: flow .7s linear infinite; }
   .pop { animation: pop .5s both; }
@@ -23,7 +18,10 @@
 </head>
 <body>
 <div class="bar" id="buttons"></div>
+<div class="diagram" tabindex="0">
 <svg id="net" viewBox="0 0 760 360" role="img" aria-label="Self-Attentionの出力を使うタスク"></svg>
+</div>
+<div id="note" aria-live="polite"></div>
 
 <script>
 const TASKS = [
@@ -46,13 +44,13 @@ function draw(k) {
   const { words } = TASKS[k];
   let s = `<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>`;
   // 共通部分:単語 → Self-Attention → z
-  s += box(30, 276, 700, 36, "#eee") + text(380, 301, k === 2 ? "Self-Attention(後ろの単語は参照しない)" : "Self-Attention");
+  s += box(30, 276, 700, 36, "#eee") + text(380, 301, k === 2 ? "Self-Attention（先の単語は見えない）" : "Self-Attention");
   words.forEach((w, i) => {
     const x = col(i), used = k !== 2 || i === words.length - 1;
     s += text(x, 354, w) + arrow(`M${x} 334V314`) + arrow(`M${x} 276V258`);
     s += `<g opacity="${used ? 1 : .25}">${vector(x, 214, used)}${sym(x + 32, 235, `z_${i + 1}`)}</g>`;
   });
-  s += box(30, 156, 700, 32, "#f7f7f7", "#888") + text(380, 178, "フィードフォワード層など(複数の層)", "font-size:17px");
+  s += box(30, 156, 700, 32, "#f7f7f7", "#888") + text(380, 178, "フィードフォワード層など", "font-size:17px");
   words.forEach((_, i) => { if (k !== 2 || i === words.length - 1) s += arrow(`M${col(i)} 212V190`); });
 
   // タスクごとの部分
@@ -76,7 +74,7 @@ function draw(k) {
   }
   if (k === 3) {
     words.forEach((_, i) => s += arrow(`M${col(i)} 156Q${col(i)} 128 ${380 + (col(i) - 380) * .45} 120`));
-    s += box(200, 84, 360, 34, "#e2f0d9", "#548235") + text(380, 108, "Decoder(Attentionで参照)");
+    s += box(200, 84, 360, 34, "#e2f0d9", "#548235") + text(380, 108, "Decoder（Attention で参照）");
     s += arrow("M380 84V52");
     ["ジョン", "は", "本", "を", "買った"].forEach((w, i) => {
       s += pop(.3 + i * .45, box(150 + i * 94, 14, 86, 36, "#fff", "#548235") + text(193 + i * 94, 39, w));
@@ -87,6 +85,12 @@ function draw(k) {
 
 function select(k) {
   $("net").innerHTML = draw(k);
+  $("note").innerHTML = [
+    "<b>映画の感想をひとつにまとめる</b>「とても面白い」という感想を、文全体で「肯定的」と判定する例です。ここでは5つの出力ベクトルを平均し、ひとつのベクトルにして分類器に渡します。",
+    "<b>「太郎」は人名、「東京」は地名</b>今度は単語ごとに分類します。各単語のベクトルには前後の文脈が反映されているので、周りの語も手がかりになります。",
+    "<b>「今日はとてもいい天気」に何が続く？</b>最後の「天気」の位置にあるベクトルから、次に来る単語の確率を求めます。この例では「です」が選ばれました。",
+    "<b>英語と日本語では動詞の位置が違う</b>英語では2番目にある「bought」が、日本語では最後の「買った」に当たります。Decoder は訳語を出すたびに、英語の各位置の出力を参照します。",
+  ][k];
   [...$("buttons").children].forEach((b, i) => b.setAttribute("aria-pressed", i === k));
 }
 TASKS.forEach(({ name }, i) => {

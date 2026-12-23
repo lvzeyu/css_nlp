@@ -4,14 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Attention付きseq2seqの全体の枠組み</title>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.4 system-ui, sans-serif; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
-  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
-  button:disabled { opacity: .4; cursor: default; }
-  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
-  svg text { text-anchor: middle; fill: #222; font-size: 17px; }
   .line { fill: none; stroke: #555; stroke-width: 1.8; marker-end: url(#f); }
   .line.red { stroke: #c00000; stroke-width: 2.6; marker-end: url(#r); }
   .line.bus { marker-end: none; }
@@ -31,7 +26,10 @@
   <button id="next">次へ ▶</button>
   <button id="play">自動再生</button>
 </div>
+<div class="diagram" tabindex="0">
 <svg id="net" viewBox="0 0 760 392" role="img" aria-label="EncoderとAttention付きDecoderの全体図"></svg>
+</div>
+<div id="note" aria-live="polite"></div>
 
 <script>
 const N = 6, W = 43;
@@ -42,8 +40,8 @@ const $ = id => document.getElementById(id);
 const part = (step, phase, body) => `<g data-step="${step}" data-phase="${phase}">${body}</g>`;
 const line = (d, cls = "") => `<path class="line ${cls}" d="${d}"/>`;
 const text = (x, y, s, style = "") => `<text x="${x}" y="${y}" style="${style}">${s}</text>`;
-const sym = (x, y, base, sub) => text(x, y, `${base}<tspan dy="4" style="font-size:12px">${sub}</tspan>`, "font-style:italic;font-size:20px");
-const box = (x, y, label, cls = "") => `<rect class="box ${cls}" x="${x - W}" y="${y}" width="${2 * W}" height="28" rx="4"/>` + text(x, y + 20, label, label === "LSTM" ? "" : "font-size:15.5px");
+const sym = (x, y, base, sub) => text(x, y, `${base}<tspan dy="4" style="font-size:14px">${sub}</tspan>`, "font-style:italic;font-size:20px");
+const box = (x, y, label, cls = "") => `<rect class="box ${cls}" x="${x - W}" y="${y}" width="${2 * W}" height="28" rx="4"/>` + text(x, y + 20, label, label === "LSTM" ? "" : "font-size:16px");
 
 let s = `<defs>${[["f", "#555"], ["r", "#c00000"], ["c", "#2867b8"]].map(([id, c]) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="${id === "r" ? 10 : 8}" markerHeight="${id === "r" ? 10 : 8}" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join("")}</defs>`;
 
@@ -51,9 +49,9 @@ let s = `<defs>${[["f", "#555"], ["r", "#c00000"], ["c", "#2867b8"]].map(([id, c
 const AT = 100, LY = 176;
 s += part(0, 0, `<rect x="4" y="346" width="96" height="34" fill="#fff" stroke="#c00000" stroke-width="3"/>` + text(52, 369, "Encoder", "fill:#c00000;font-size:19px"));
 s += part(0, 1, line(`M20 346V114H${col(0) - W - 1}`, "red") + line(`M48 114V74H${col(N - 1) - 55}`, "red bus") +
-  text(25, 142, "hs:", "text-anchor:start;fill:#c00000;font-size:19px") + text(25, 158, "各時点の", "text-anchor:start;fill:#c00000;font-size:12.5px") + text(25, 173, "隠れ状態", "text-anchor:start;fill:#c00000;font-size:12.5px"));
+  text(25, 142, "hs:", "text-anchor:start;fill:#c00000;font-size:19px") + text(25, 158, "各時点の", "text-anchor:start;fill:#c00000;font-size:14px") + text(25, 173, "隠れ状態", "text-anchor:start;fill:#c00000;font-size:14px"));
 s += part(0, 1, line(`M80 346V${LY + 14}H${col(0) - W - 1}`) +
-  text(86, 324, 'h<tspan dy="4" style="font-size:12px">t</tspan><tspan dy="-4">:最後の</tspan>', "text-anchor:start;font-size:14px") + text(86, 341, "隠れ状態", "text-anchor:start;font-size:14px"));
+  text(86, 324, 'h<tspan dy="4" style="font-size:14px">t</tspan><tspan dy="-4">:最後の</tspan>', "text-anchor:start;font-size:14px") + text(86, 341, "隠れ状態", "text-anchor:start;font-size:14px"));
 
 for (let i = 0; i < N; i++) {
   const x = col(i), k = i + 1, fork = x + 62, last = i === N - 1;
@@ -70,7 +68,7 @@ for (let i = 0; i < N; i++) {
   s += part(k, 6, box(x, AT, "Attention", "att"));
   s += part(k, 7, line(`M${x} ${AT}V66`) + sym(x, 58, "t", i));
   // コンテキストベクトルは、その時刻の出力にだけ使う
-  if (!last && !i) s += part(k, 7, text(x + 10, 94, 'c<tspan dy="4" style="font-size:12px">t</tspan>', "text-anchor:start;font-style:italic;font-size:17px;fill:#2867b8"));
+  if (!last && !i) s += part(k, 7, text(x + 10, 94, 'c<tspan dy="4" style="font-size:14px">t</tspan>', "text-anchor:start;font-style:italic;font-size:17px;fill:#2867b8"));
   s += part(N + 1, 0, line(`M${x} 42L${415 + (x - 415) * 0.1} 20`));
 }
 s += part(N + 1, 1, text(415, 16, "Loss", "font-style:italic;font-size:21px"));
@@ -92,6 +90,13 @@ function render() {
       el.classList.add("now");
     }
   });
+  if (t === 0) {
+    $("note").innerHTML = "<b>入力文を読んだあと、何を残す？</b>Encoder は、各単語を読み終えた時点の隠れ状態をすべて残します。赤い線は、この一連の隠れ状態を Attention に渡す経路です。";
+  } else if (t === LAST) {
+    $("note").innerHTML = "<b>訳すたびに入力文を参照する</b>赤い線が運ぶのは、入力文の各位置の隠れ状態です。どの位置を重視するかは、訳語を出すたびに変わります。学習時には、各位置での予測と正解を比べ、文全体の損失（Loss）を求めます。";
+  } else {
+    $("note").innerHTML = `<b>訳文の${t}語目を予測する</b>${t === 1 ? "最初の LSTM は、Encoder の最後の隠れ状態を受け取ります。" : "左の LSTM から受け取った状態を、今回の入力で更新します。"}Attention は今の隠れ状態を手がかりに、入力文のどこにどれだけ重みを置くかを決めます。`;
+  }
   $("prev").disabled = t <= 0;
   $("next").disabled = t >= LAST;
   $("play").textContent = timer ? "停止" : "自動再生";

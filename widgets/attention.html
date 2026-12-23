@@ -6,16 +6,9 @@
 <title>Attention機構の基本構造</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.4 system-ui, sans-serif; }
-  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  button { font: inherit; font-size: 13.5px; padding: 2px 7px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
-  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
-  button:disabled { opacity: .35; cursor: default; }
-  .group { display: flex; gap: 2px; margin-right: 6px; }
-  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
-  svg text { text-anchor: middle; fill: #222; font-size: 18px; }
   .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; pointer-events: none; font-size: 20px; }
   .katex { font-size: 1.05em; }
   .word { cursor: pointer; }
@@ -33,10 +26,12 @@
 <body>
 <div class="bar">
   <span class="group"><button id="on">Attentionあり</button><button id="off">なし</button></span>
-  <span class="bar" id="steps"></span>
+  <span id="steps"></span>
   <button id="play">自動再生</button>
 </div>
+<div class="diagram" tabindex="0">
 <svg id="net" viewBox="0 0 760 320" role="img" aria-label="Decoderの1時刻におけるAttentionの計算"></svg>
+</div>
 <div id="note" aria-live="polite"></div>
 
 <script>
@@ -46,7 +41,7 @@ const COLOR = ["#e07a5f", "#3d9970", "#999999", "#2867b8", "#9b6fc4"];
 // Query と Key の値は説明用の例
 const KEY = [[1, 0, .1], [0, 1, .1], [0, 0, .35], [0, .1, 1], [.05, .05, .05]];
 const QUERY = [[1, 0, 0], [.8, .3, 0], [0, 0, 1], [0, .45, .8], [0, 1, .2]];
-const STEPS = ["① Key", "② Query", "③ 内積", "④ Softmax", "⑤ 加重和"];
+const STEPS = ["① Key", "② Query", "③ 内積", "④ Softmax", "⑤ 重み付き和"];
 const $ = id => document.getElementById(id);
 const col = i => 118 + i * 112, QX = 692;
 
@@ -93,7 +88,7 @@ function draw() {
 
   // Query 側
   s += box(QX, 252, 80, 30, "#e2f0d9", "#548235") + sym(QX, 267, "s_t") +
-    `<text x="${QX}" y="308" style="font-size:13px">Decoderの状態</text>`;
+    `<text x="${QX}" y="308" style="font-size:16px">Decoder の状態</text>`;
   if (step >= 2) {
     const body = arrow(`M${QX} 252V242`, "#888888", 2) + box(QX, 212, 56, 28, "#fff") + sym(QX, 226, "W_Q") +
       arrow(`M${QX} 212V202`, "#888888", 2) + vector(QX, QUERY[word], sym(QX + 42, 176, "q_t", 32));
@@ -112,7 +107,7 @@ function draw() {
   if (step >= 3) SRC.forEach((_, i) => {
     const x = col(i), raw = step === 3, h = Math.max(3, (raw ? sc[i] / 4 : a[i]) * 40);
     const body = `<rect x="${x - 22}" y="${132 - h}" width="44" height="${h}" fill="${COLOR[i]}"/>` +
-      `<text x="${x}" y="${126 - h}" style="font-size:16px">${raw ? sc[i].toFixed(1) : Math.round(a[i] * 100) + "%"}</text>`;
+      `<text x="${x}" y="${126 - h}" style="font-size:18px">${raw ? sc[i].toFixed(1) : Math.round(a[i] * 100) + "%"}</text>`;
     // ③ では 1 語ずつ Query と比べる
     s += raw ? pop(i * .5, body + arrow(`M${QX - 30} 142H${x}V150`, "#d0711a", 1.5)) : body;
   });
@@ -126,24 +121,26 @@ function draw() {
     a.forEach((v, i) => {
       const w = v * WIDTH, cx = left + w / 2;
       s += `<g class="fly" style="--dx:${col(i) - cx}px;--dy:178px;animation-delay:${i * .25}s"><rect x="${left}" y="66" width="${w}" height="36" fill="${COLOR[i]}" stroke="#fff"/>` +
-        (w > 60 ? `<text x="${cx}" y="90" style="fill:#fff">${SRC[i]} ${Math.round(v * 100)}%</text>` : "") + `</g>`;
+        (w > 112 ? `<text x="${cx}" y="90" style="fill:#fff;font-weight:bold;paint-order:stroke;stroke:#243447;stroke-width:2px">${SRC[i]} ${Math.round(v * 100)}%</text>` : "") + `</g>`;
       left += w;
     });
     s += `<rect x="170" y="66" width="${WIDTH}" height="36" fill="none" stroke="#222" stroke-width="2"/>` +
-      sym(390, 126, "c_t = a_1h_1 + a_2h_2 + a_3h_3 + a_4h_4 + a_5h_5", 440);
+      sym(390, 126, "c_t = \\alpha_1^t h_1 + \\alpha_2^t h_2 + \\alpha_3^t h_3 + \\alpha_4^t h_4 + \\alpha_5^t h_5", 440);
   }
   return s;
 }
 
 function note() {
-  if (!attention) return "Encoder の最後の隠れ状態だけが Decoder に渡ります。入力が長いと、必要な情報がベクトルに収まらない可能性があります。";
-  const best = score(word).indexOf(Math.max(...score(word)));
+  if (!attention) return "<b>入力文をひとつのベクトルにまとめると？</b>このモデルでは、Encoder が最後に出した隠れ状態だけを Decoder に渡します。文が長くなるほど、冒頭の人名や細かい言い回しまで覚えておくのは難しくなります。";
+  const scores = score(word);
+  const best = scores.indexOf(Math.max(...scores));
+  const weight = Math.round(softmax(scores)[best] * 100);
   return [
-    `同じ行列 ${tex("W_K")} を各単語の ${tex("h_i")} に掛けて、Key を作ります:${tex("k_i = W_K h_i")}`,
-    `Decoder の状態 ${tex("s_t")} に ${tex("W_Q")} を掛けて、Query を作ります:${tex("q_t = W_Q s_t")}<br>Query は「いま探している情報」を表します。`,
-    `Query と Key の内積を求めます:${tex("a_i^t = k_i^{\\top} q_t")}<br>色の濃い段が一致するほど、値が大きくなります。`,
-    `総和が 1(100%)になる重みに変換します:${tex("\\mathrm{Softmax}([a_1, \\cdots, a_m])")}`,
-    `各 ${tex("h_i")} を重みの割合だけ取り出して足します。${tex("c_t")} の中身は、主に「${SRC[best]}」の情報になります。`,
+    `<b>入力の各位置に Key を用意する</b>「John」から文末のピリオドまで、各位置の隠れ状態 ${tex("h_i")} を同じ行列で変換します。こうして作った Key が、あとで Query と照らし合わせる手がかりになります。<div class="formula">${tex("k_i = W_K h_i")}</div>`,
+    `<b>「${OUT[word]}」を出すときに必要な情報は？</b>訳文をどこまで生成したかは、Decoder の状態 ${tex("s_t")} に反映されています。この状態から、入力文のどこを参照するかを決めるための Query を作ります。<div class="formula">${tex("q_t = W_Q s_t")}</div>`,
+    `<b>Query と一番よく合うのは「${SRC[best]}」</b>Query と各 Key の同じ段の値を掛け、足し合わせると内積になります。この図では、重みの差が見えやすいように内積を4倍しています。<div class="formula">${tex("a_i^t = 4 k_i^{\\top} q_t")}</div>`,
+    `<b>「${SRC[best]}」の重みは ${weight}%</b>5つのスコアをまとめて softmax に通すと、合計が1になる重みが得られます。棒が高いほど、その位置の情報を大きな割合で取り込みます。<div class="formula">${tex("\\alpha^t = \\mathrm{softmax}([a_1^t,\\ldots,a_5^t])")}</div>`,
+    `<b>「${OUT[word]}」を出すとき、どこを参照する？</b>この例で最も重みが大きいのは「${SRC[best]}」で、全体の ${weight}% です。各位置の隠れ状態に重みを掛けて足したものが、コンテキストベクトルです。<div class="formula">${tex("c_t = \\sum_i \\alpha_i^t h_i")}</div>`,
   ][step - 1];
 }
 

@@ -6,14 +6,9 @@
 <title>Attentionレイヤ付きのseq2seq</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; }
-  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
-  button:disabled { opacity: .4; cursor: default; }
-  svg { display: block; width: 100%; height: auto; margin: 3px 0; }
-  svg text { text-anchor: middle; fill: #222; font-size: 18px; }
   .line { fill: none; stroke: #555; stroke-width: 2; }
   .box { fill: #eee; stroke: #222; stroke-width: 1.5; }
   .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; font-size: 19px; }
@@ -31,7 +26,9 @@
   <button id="next">次へ ▶</button>
   <button id="play">自動再生</button>
 </div>
+<div class="diagram" tabindex="0">
 <svg id="net" viewBox="0 0 760 332" role="img" aria-label="Attention付きDecoderの連続する2つの時刻"></svg>
+</div>
 <div id="note" aria-live="polite"></div>
 
 <script>
@@ -66,22 +63,22 @@ column(170, 1, "t", "&lt;eos&gt;", "ジョン", "Embedding");
 column(565, 5, "{t+1}", "ジョン", "は", "Embedding");
 
 // 次の時刻へ:LSTM の状態、出力した単語(c_t は渡さない)
-s += part(4, 0, line(`M235 218H498`) + text(300, 210, "LSTMの状態", "font-size:14px"));
+s += part(4, 0, line(`M235 218H498`) + text(300, 210, "LSTMの状態", "font-size:16px"));
 s += part(4, 1, line(`M205 16H352V319H535`, "dash", true, "stroke-dasharray:6 4;stroke-width:1.6"));
-s += text(40, 250, "時刻 t", "font-size:15px;fill:#666") + text(720, 250, "時刻 t+1", "font-size:15px;fill:#666");
+s += text(40, 250, "時刻 t", "font-size:17px;fill:#465568") + text(720, 250, "時刻 t+1", "font-size:17px;fill:#465568");
 $("net").innerHTML = s;
 
 const NOTE = [
-  `各時刻の Attention レイヤは、その時刻の出力を決めるためだけにコンテキストベクトル ${tex("c_t")} を取り出します。`,
-  `単語を LSTM に入力し、現在の隠れ状態 ${tex("s_t")} を求めます。`,
-  `Attention レイヤは ${tex("s_t")} を使い、${tex("hs")} からコンテキストベクトル ${tex("c_t")} を取り出します。`,
-  `${tex("s_t")} と ${tex("c_t")} を組み合わせて、「ジョン」を出力します。`,
-  `LSTM の状態 ${tex("s_t")} と、出力した単語が次の時刻へ送られます。${tex("c_t")} は次の時刻へは送られません。`,
-  `「ジョン」を入力し、隠れ状態 ${tex("s_{t+1}")} を求めます。`,
-  `今の時刻の Attention が、${tex("s_{t+1}")} を使って新しいコンテキストベクトル ${tex("c_{t+1}")} を取り出します。`,
-  `${tex("s_{t+1}")} と ${tex("c_{t+1}")} を組み合わせて、「は」を出力します。これを繰り返して文を生成します。`,
+  `<b>「ジョン」から「は」へ、何を引き継ぐ？</b>左右の LSTM をつなぐ矢印は、状態の受け渡しを表します。一方、入力文のどこに注目するかは、単語を出すたびに決め直します。`,
+  `<b>訳し始めの合図</b>この例では、最初に特別な記号 &lt;eos&gt; を入れます。LSTM がその埋め込みを受け取り、隠れ状態 ${tex("s_t")} を計算します。`,
+  `<b>入力文のどこを参照する？</b>Attention は ${tex("s_t")} を手がかりに、Encoder が残した各位置の隠れ状態 ${tex("hs")} に重みをつけます。その重み付き和が ${tex("c_t")} です。`,
+  `<b>最初の単語は「ジョン」</b>Decoder の隠れ状態 ${tex("s_t")} と、入力文から集めた情報 ${tex("c_t")} を組み合わせて、最初の単語を予測します。`,
+  `<b>次の時点に渡すもの</b>右の LSTM が受け取るのは、左の LSTM の状態と「ジョン」の埋め込みです。この図のモデルでは、${tex("c_t")} は左の予測にだけ使います。`,
+  `<b>「ジョン」の次は？</b>「ジョン」の埋め込みを受け取ると、LSTM の隠れ状態は ${tex("s_t")} から ${tex("s_{t+1}")} に変わります。`,
+  `<b>同じ入力文をもう一度参照する</b>Encoder の出力は同じでも、手がかりになる隠れ状態が変わりました。新しい重みで計算したコンテキストベクトルが ${tex("c_{t+1}")} です。`,
+  `<b>「ジョン」に「は」が続く</b>今度は ${tex("s_{t+1}")} と ${tex("c_{t+1}")} から「は」を予測します。次は「は」を入力にして、同じ手順で訳文を伸ばしていきます。`,
 ];
-const LAST = NOTE.length - 1;
+
 let t = 0, timer = null;   // t = 0 は全体表示
 const parts = [...$("net").querySelectorAll("[data-step]")];
 

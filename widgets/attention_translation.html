@@ -4,32 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Attentionが注目する単語</title>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 16px/1.4 system-ui, sans-serif; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  button { font: inherit; font-size: 14.5px; padding: 2px 10px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
-  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
-  .group { display: flex; gap: 2px; margin-right: 8px; }
-  svg { display: block; width: 100%; height: auto; margin: 6px 0 2px; }
-  svg text { text-anchor: middle; fill: #222; font-size: 19px; }
   .word { cursor: pointer; }
   .word:hover rect, .word:focus rect { fill: #ffe3a3; }
   .link { fill: none; stroke-linecap: round; }
   .draw { stroke-dasharray: 1; animation: draw .7s ease-out both; }
   @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-  #msg { text-align: center; min-height: 1.4em; }
 </style>
 </head>
 <body>
 <div class="bar">
-  <span class="group"><button id="att">Attention</button><button id="pos">位置どおり</button></span>
+  <span class="group"><button id="att">Attention</button><button id="pos">語順で対応</button></span>
   <button id="quiz">予想する</button>
   <button id="play">自動再生</button>
   <button id="all">すべて表示</button>
 </div>
+<div class="diagram" tabindex="0">
 <svg id="net" viewBox="0 0 760 290" role="img" aria-label="英語の入力と日本語の出力の間の注目の対応"></svg>
-<div id="msg" aria-live="polite"></div>
+</div>
+<div id="note" aria-live="polite"></div>
 
 <script>
 const SRC = ["I", "bought", "a", "red", "book", "in", "Tokyo", "yesterday"];
@@ -101,7 +96,7 @@ function render() {
     if (cur !== null && !waiting) {
       if (i === best(cur)) { fill = "#e6dff5"; stroke = "#5b3fa6"; sw = 3; }
       if (positional && i === Math.min(cur, SRC.length - 1) && i !== best(cur)) { fill = "#fbdcd8"; stroke = "#c0392b"; sw = 3; }
-      if (!positional && selOut !== null) s += `<text x="${p.x}" y="${TOP - 8}" style="font-size:14px;fill:#5b3fa6">${Math.round(W[cur][i] * 100)}%</text>`;
+      if (!positional && selOut !== null) s += `<text x="${p.x}" y="${TOP - 8}" style="font-size:17px;fill:#5b3fa6">${Math.round(W[cur][i] * 100)}%</text>`;
     }
     if (guess === i && W[selOut][i] < .2) { fill = "#fbdcd8"; stroke = "#c0392b"; sw = 3; }
     s += chip("in", i, w, p, TOP, fill, stroke, sw, "入力");
@@ -110,15 +105,20 @@ function render() {
     const on = cur === o, later = shown !== null && o >= shown;
     s += `<g opacity="${later ? .15 : 1}">` + chip("out", o, w, DE[o], BOTTOM, on ? "#e2f0d9" : "#fff", "#548235", on ? 3.5 : 1.5, "出力") + `</g>`;
   });
-  s += `<text x="30" y="${TOP + 25}" style="font-size:15px;fill:#666">入力</text><text x="30" y="${BOTTOM + 25}" style="font-size:15px;fill:#666">出力</text>`;
+  s += `<text x="30" y="${TOP + 25}" style="font-size:17px;fill:#465568">入力</text><text x="30" y="${BOTTOM + 25}" style="font-size:17px;fill:#465568">出力</text>`;
   $("net").innerHTML = s;
 
-  let msg = "";
-  if (quiz && selOut === null) msg = "出力の単語を選んでください。";
-  else if (waiting) msg = `「${OUT[selOut]}」を出力するとき、どの単語に注目するでしょうか。`;
-  else if (quiz) msg = `${W[selOut][guess] >= .2 ? "正解です。" : ""}Attention は「${SRC[best(selOut)]}」に最も注目しています。`;
-  else if (positional) msg = "同じ順番の単語を見るだけでは、語順の違いに対応できません。";
-  $("msg").textContent = msg;
+  let msg;
+  if (quiz && selOut === null) msg = "<b>訳語から英語を予想しよう</b>日本語の一語を出すとき、どの英単語に一番大きな重みがつくでしょうか。";
+  else if (waiting) msg = `<b>「${OUT[selOut]}」に対応する英単語は？</b>この例で、重みが最も大きいのはどの単語でしょうか。`;
+  else if (quiz) {
+    const answer = best(selOut);
+    msg = `<b>${guess === answer ? "正解です。" : "予想した「" + SRC[guess] + "」の重みは " + Math.round(W[selOut][guess] * 100) + "% です。"}</b>「${OUT[selOut]}」を出すとき、最も重みが大きいのは「${SRC[answer]}」で、${Math.round(W[selOut][answer] * 100)}% です。`;
+  } else if (positional) msg = "<b>同じ順番で結ぶとどうなる？</b>日本語の3番目は「昨日」ですが、英語の3番目は「a」です。赤い線は、順番で結んだ相手と Attention の重みが最大の相手が違う箇所です。";
+  else if (cur !== null) msg = `<b>「${OUT[cur]}」を出すとき</b>この例では「${SRC[best(cur)]}」の重みが ${Math.round(W[cur][best(cur)] * 100)}% で最も大きくなります。線の太さは重みの大きさを表します。`;
+  else if (selIn !== null) msg = `<b>「${SRC[selIn]}」から伸びる線</b>線が太いほど、その日本語の単語を出すときに「${SRC[selIn]}」を強く参照しています。`;
+  else msg = "<b>「昨日」に対応する英単語はどこにある？</b>「昨日」から太い線をたどると、英語の最後の単語につながります。線の太さは、この例で各英単語につけた重みを表します。";
+  $("note").innerHTML = msg;
 
   $("att").setAttribute("aria-pressed", !positional);
   $("pos").setAttribute("aria-pressed", positional);
