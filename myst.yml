@@ -1,6 +1,10 @@
 # See docs at: https://mystmd.org/guide/frontmatter
 version: 1
 project:
+  static_files:
+    - widgets/gpt_pretraining.html
+    - widgets/gpt_flow.html
+    - widgets/lora.html
   id: 356ed62a-cf04-49ae-b7bc-d9f79f2ef8bb
   title: 計算社会科学と自然言語処理
   # description:

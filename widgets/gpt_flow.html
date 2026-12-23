@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPTの計算過程</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:4px 7px;color:#242838;font:14px/1.4 system-ui,sans-serif}
+main{max-width:940px;margin:auto}
+nav{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-bottom:3px}
+button{background:#f6f6f6;border:1px solid #aaa;border-radius:6px;padding:2px 8px;font:inherit;color:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#34343c;color:white;border-color:#34343c}
+button:hover{border-color:#67469b}
+svg{display:block;width:100%;height:auto;overflow:visible}
+text{text-anchor:middle;dominant-baseline:central;fill:#283344;font-size:15px}
+.label{text-anchor:start;font-size:14px}
+.bold{font-weight:650}
+.small{font-size:13px}
+.pick{cursor:pointer}
+.pick:hover rect,.pick:focus-visible rect{stroke:#62369a;stroke-width:2}
+.link{fill:none;stroke:#536275;stroke-width:1.5;marker-end:url(#arrow)}
+.skip{stroke-dasharray:4 3}
+.dim{opacity:.32}
+#hint{margin-left:auto;font-size:13px;color:#5a6171}
+@media(max-width:680px){nav{font-size:12px}button{padding:2px 5px}#hint{font-size:11px}}
+@media(max-width:540px){#hint{margin:0}svg{max-width:440px;margin:auto}}
+</style>
+<main>
+<nav aria-label="計算段階">
+<button>全体</button><button>① 入力</button><button>② Attention</button><button>③ FFN</button><button>④ 出力</button>
+<span id="hint">入力語をクリックして位置を選択</span>
+</nav>
+<svg xmlns="http://www.w3.org/2000/svg" aria-label="左は入力から次トークンの予測まで、右はデコーダ１層の内部"></svg>
+</main>
+<script>
+const svg=document.querySelector('svg');
+const buttons=[...document.querySelectorAll('button')];
+const narrow=matchMedia('(max-width:540px)');
+const words=['&lt;s&gt;','robot','must','obey','orders'];
+const tokens=words.slice(0,4);
+const X=i=>143+80*i;
+const text=(x,y,t,cls='')=>`<text x="${x}" y="${y}" class="${cls}">${t}</text>`;
+const box=(x,y,w,h,fill,edge,t='',cls='')=>
+ `<rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${edge}" stroke-width="1.3"/>`+(t?text(x,y,t,cls):'');
+const arrow=(path,cls='')=>`<path d="${path}" class="link ${cls}"/>`;
+const cols=fn=>tokens.map((w,i)=>fn(X(i),i,w)).join('');
+const up=(y,end)=>cols(x=>arrow(`M${x} ${y}V${end}`));
+const label=(y,t)=>text(4,y,t,'label');
+const sub=(a,b)=>a+'<tspan dy="4" font-size="11">'+b+'</tspan>';
+let position=3,step=0;
+const group=(steps,content)=>`<g class="${step&&!steps.includes(step)?'dim':''}">${content}</g>`;
+const pick=(i,content,where)=>`<g class="pick" role="button" tabindex="0" aria-label="${where} ${tokens[i]}" aria-pressed="${position===i}" data-i="${i}">${content}</g>`;
+function overview(){
+ const cx=263;
+ const input=label(380,'Input')+cols((x,i,w)=>pick(i,box(x,380,70,26,i===position?'#e9defb':'white',i===position?'#7142ab':'#acb6c4',w,'bold'),'入力'))+
+ up(367,355)+label(343,'Token Emb.')+cols((x,i,w)=>box(x,343,70,22,'#dff2dc','#75ad70',sub('E',w)))+
+ cols(x=>text(x,323,'＋','bold'))+label(303,'Position Emb.')+cols((x,i)=>box(x,303,70,22,'#fff2bd','#d2ad42',sub('P',i+1)))+
+ cols(x=>text(x,283,'＝','bold'))+label(264,'入力表現')+cols((x,i)=>box(x,264,70,22,'#e0efff','#7da5d1',sub('x',i+1)))+up(252,233);
+ const stack=label(169,'Decoder')+text(4,190,'× L 層','label')+
+ box(cx,168,330,133,'#fbf9ff','#9974c4')+
+ box(cx,217,310,27,'#eadcf9','#8054b6','Decoder Block  1','bold')+
+ arrow('M263 203V192')+box(cx,178,310,26,'#f0e7fa','#af90d6','Decoder Block  2')+
+ text(cx,151,'⋮','bold')+box(cx,123,310,26,'#f0e7fa','#af90d6','Decoder Block  L');
+ const output=up(101,82)+label(67,'出力層')+box(cx,67,330,28,'#e0f3f2','#6ca8a5','Linear → Softmax','bold')+
+ up(52,34)+label(19,'次の語の例')+cols((x,i)=>box(x,19,70,26,i===position?'#f8bfd6':'#fcebf1',i===position?'#be4779':'#d994af',words[i+1],'bold'));
+ return group([1],input)+group([2,3],stack)+group([4],output);
+}
+function detail(){
+ const bar=(y,title,fill,edge)=>box(614,y,222,25,fill,edge,title,'bold');
+ const norm=y=>bar(y,'Add &amp; Norm','#eff7dc','#9cb664');
+ const ffn=norm(61)+arrow('M614 96V74')+
+ bar(109,'Feed Forward','#deedff','#73a1d0')+
+ arrow('M614 144V122')+arrow('M614 133H742V61H726','skip')+arrow('M614 48V36');
+ const attention=norm(157)+arrow('M614 193V170')+
+ bar(206,'Masked Self-Attention','#ffecd6','#db9854')+
+ arrow('M614 349V327')+arrow('M614 339H742V157H726','skip')+
+ arrow('M614 232V219');
+ const mask=text(522,239,'参照先','small')+cols((x,j,w)=>text(566+j*45,239,w,'small'))+
+ cols((x,i,w)=>pick(i,text(522,260+i*19,w,i===position?'bold':'small')+
+ cols((_,j)=>box(566+j*45,260+i*19,42,17,j>i?'#f1f2f5':i===position?'#ffce85':'#ffe9c9',i===position?'#bd7928':'#d8dce2',j>i?'×':'✓','small')),'参照元'));
+ return box(611,199,290,388,'#fcfaff','#9974c4')+text(611,22,'Decoder Block  1','bold')+
+ group([3],ffn)+group([2],attention+mask+text(614,360,'入力  x₁     x₂     x₃     x₄','bold')+
+ text(611,381,'✓ 参照可　　× 未来の位置','small'));
+}
+function render(){
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===step));
+ svg.setAttribute('viewBox',narrow.matches?'0 0 434 804':'0 0 762 399');
+ svg.innerHTML=`<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#536275"/></marker></defs>`+
+ overview()+(narrow.matches?'<g transform="translate(-394 405)">'+detail()+'</g>':
+ '<path d="M418 204L466 6M418 230L466 392" fill="none" stroke="#9974c4" stroke-width="1.6" stroke-dasharray="4 4"/>'+detail());
+}
+buttons.forEach((b,i)=>b.onclick=()=>{step=i;render()});
+function choose(event){
+ const target=event.target.closest('[data-i]');
+ if(!target)return;
+ const index=[...svg.querySelectorAll('.pick')].indexOf(target);
+ position=Number(target.dataset.i);
+ step=0;
+ render();
+ svg.querySelectorAll('.pick')[index].focus({preventScroll:true});
+}
+svg.onclick=choose;
+svg.onkeydown=event=>{
+ if(['Enter',' '].includes(event.key)){event.preventDefault();choose(event)}
+};
+narrow.onchange=render;
+render();
+</script>
+</html>

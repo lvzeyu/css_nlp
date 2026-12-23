@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LoRA の仕組み</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;padding:0 8px 4px;color:#172b44;background:#fff;
+ font:15px/1.55 "Helvetica Neue",Arial,"Hiragino Sans","Yu Gothic Medium","Noto Sans CJK JP",Meiryo,sans-serif;
+ font-variant-numeric:tabular-nums;font-kerning:normal}
+main{max-width:960px;margin:auto}
+nav,header,label{display:flex;align-items:center}
+header{justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #d9e1ea;margin-bottom:7px;gap:6px}
+nav{gap:14px}
+button,select{font:inherit;color:#4b6076;font-weight:600;cursor:pointer}
+button{background:none;border:none;padding:9px 3px 8px;border-bottom:3px solid transparent;margin-bottom:-1px}
+button[aria-pressed=true]{border-color:#008576;color:#006b60}
+button:hover{background:#f0faf8}
+button:focus-visible,select:focus-visible{outline:2px solid #146fcb;outline-offset:-2px}
+label{gap:6px;font-size:.94em;color:#42576c}
+select{padding:3px 6px;background:#f2f6fa;border:1px solid #cedae5;border-radius:6px;color:#183851}
+svg{display:block;width:100%}
+text{font-family:inherit;font-size:18px;fill:#203853;text-anchor:middle;dominant-baseline:central}
+.title{font-size:21px;font-weight:700;fill:#162b44}
+.bold{font-weight:600}
+.small{font-size:16px;fill:#405970}
+.learn,.fixed{font-weight:700;fill:#006a54}
+.fixed{fill:#28589c}
+.math{font:italic 22px Georgia,"Times New Roman","Liberation Serif",serif;fill:#152f4c}
+.saving{font-size:18px;font-weight:700;fill:#006a54}
+h2{font-size:1.15em;margin:12px 0}
+table{width:100%;border-collapse:collapse;text-align:center;line-height:1.45}
+td,th{padding:8px 4px;border-bottom:1px solid #dce5ed}
+th{background:#eff4fa;color:#344e6a;font-size:.94em}
+td:first-child,th:first-child{text-align:left;padding-left:10px;font-weight:600}
+tbody tr+tr td:first-child{color:#007360}
+td b{color:#006552;background:#dcf6ed;border-radius:4px;padding:2px 4px}
+p{margin:12px 0 7px;border-left:3px solid #15957c;padding-left:10px}
+small{color:#52677c;font-size:.86em}
+@media(max-width:700px){body{font-size:14px}nav{gap:8px}button{padding:7px 2px}td,th{padding:7px 2px}}
+@media(max-width:540px){
+ body{padding:0 5px 6px}nav{gap:5px}header{padding-bottom:4px}label{margin-left:auto}
+ table{font-size:clamp(10px,3.1vw,14px)}td,th{padding:8px 1px}th:first-child,td:first-child{padding-left:2px}td b{padding:2px 1px}
+}
+</style>
+<main>
+<header><nav aria-label="表示内容">
+<button>更新する重み</button><button>行列の計算</button><button>性能比較</button>
+</nav>
+<label id="control">ランク <i>r</i>
+<select id="rank"><option>1</option><option>2</option><option>4</option><option selected>8</option><option>16</option><option>32</option></select>
+</label></header>
+<svg role="img" aria-label="フルファインチューニングと LoRA の比較"></svg>
+<section id="stats" hidden>
+<h2>GPT-3 で更新するパラメータ数とタスク別の性能</h2>
+<table>
+<thead><tr><th>手法</th><th>パラメータ数<br>（百万単位）</th><th>WikiSQL<br>正解率（%）</th><th>MNLI-m<br>正解率（%）</th><th>SAMSum<br>R1 / R2 / RL</th></tr></thead>
+<tbody>
+<tr><td>フルFT</td><td>175,255.8</td><td>73.8</td><td>89.5</td><td>52.0 / 28.0 / 44.5</td></tr>
+<tr><td>LoRA</td><td>4.7</td><td>73.4</td><td><b>91.7</b></td><td><b>53.8 / 29.8 / 45.9</b></td></tr>
+<tr><td>LoRA</td><td>37.7</td><td><b>74.0</b></td><td>91.6</td><td>53.4 / 29.2 / 45.1</td></tr>
+</tbody></table>
+<p>LoRA で470万個のパラメータを更新した場合、フルファインチューニングと比べて、正解率は MNLI-m で2.2ポイント高く、WikiSQL で0.4ポイント低くなりました。</p>
+<small>講義資料の比較表から抜粋。太字は各指標の最高値を示します。R1、R2、RL はそれぞれ ROUGE-1、ROUGE-2、ROUGE-L を表します。</small>
+</section>
+</main>
+<script>
+const svg=document.querySelector('svg'),rank=document.querySelector('#rank');
+const buttons=[...document.querySelectorAll('button')],mobile=matchMedia('(max-width:540px)');
+const green=['#e1f7ef','#59af98'],blue=['#e7f0ff','#81a4dc'],neutral=['#f4f7fb','#bfcede'];
+const t=(x,y,str,c='')=>`<text x="${x}" y="${y}" class="${c}">${str}</text>`;
+const rect=(x,y,w,h,[fill,stroke],radius=8)=>`<rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx="${radius}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
+const node=(x,y,w,h,str)=>rect(x,y,w,h,neutral)+t(x,y,str,str.startsWith('入力')?'bold':'math');
+const path=d=>`<path d="${d}" fill="none" stroke="#49627b" stroke-width="1.8" marker-end="url(#arr)"/>`;
+const fmt=n=>n.toLocaleString('en-US');
+const shift=(x,y,s)=>`<g transform="translate(${x} ${y})">${s}</g>`;
+let tab=0;
+function overview(r){
+ const full=t(157,16,'フルファインチューニング','title')+
+ node(157,255,230,32,'入力  x')+path('M157 239V201')+
+ rect(157,152,230,96,green)+t(157,126,'事前学習済みの重み','small')+
+ t(157,152,'W を更新','learn')+t(157,179,'512 × 64')+
+ path('M157 104V66')+node(157,49,230,32,'y = xW');
+ const adapter=(y,name,shape)=>rect(637,y,158,46,green)+t(637,y-10,name+' を更新','learn')+t(637,y+11,shape,'small');
+ const lora=t(539,16,'LoRA','title')+
+ node(539,255,342,32,'入力  x')+path('M442 239V207')+path('M637 239V218')+
+ rect(442,157,148,98,blue)+t(442,131,'事前学習済み','small')+t(442,157,'W を固定','fixed')+t(442,184,'512 × 64')+
+ adapter(194,'A','512 × '+r)+adapter(128,'B',r+' × 64')+
+ path('M637 171V152')+t(682,161,'r = '+r,'small')+
+ path('M442 108V86H525')+path('M637 105V86H553')+
+ '<circle cx="539" cy="86" r="13" fill="white" stroke="#49627b" stroke-width="1.6"/>'+t(539,86,'＋','bold')+
+ path('M539 73V65')+node(539,49,342,32,'y = xW + (xA)B');
+ return mobile.matches?shift(52,0,full)+shift(-329,284,lora):full+'<path d="M318 5V276" stroke="#c3ccd8" stroke-dasharray="4 4"/>'+lora;
+}
+function matrices(r){
+ const size=9+2*r;
+ const w=t(158,20,'元の重み（固定）','title')+rect(158,139,156,156,blue,1)+
+ t(158,46,'k = 64')+t(39,139,'d = 512','small')+t(158,139,'W','title')+t(158,244,'512 × 64 = 32,768','fixed');
+ const delta=t(534,20,'重みの変化分  ΔW = AB','title')+
+ rect(400,139,size,156,green,1)+t(400,46,'r = '+r)+t(322,139,'d = 512','small')+
+ t(400,234,'A','learn')+t(464,139,'×','title')+
+ rect(583,61+size/2,162,size,green,1)+t(583,46,'k = 64')+t(703,61+size/2,'r = '+r,'small')+t(583,78+size,'B','learn')+
+ t(583,195,'rank(ΔW) ≤ '+r,'bold')+t(583,222,fmt(512*r)+' ＋ '+fmt(64*r)+' 個','learn');
+ const explain=t(380,274,'x(W + AB) = xW + (xA)B','math');
+ return mobile.matches?shift(53,0,w)+t(210,273,'＋','title')+shift(-296,282,delta)+shift(-170,282,explain):
+ w+t(269,139,'＋','title')+delta+explain;
+}
+function counts(r){
+ const n=576*r,p=n/32768;
+ const bars=(x,y,width)=>[1,p].map((ratio,i)=>t(x-53,y+i*30,i?'LoRA':'フルFT','bold')+
+ rect(x+width/2,y+i*30,width,12,['#dfe7ef','#dfe7ef'],4)+
+ rect(x+ratio*width/2,y+i*30,width*ratio,12,i?['#098873','#098873']:['#58728d','#58728d'],Math.min(4,width*ratio/2))+
+ t(x+width+51,y+i*30,fmt(i?n:32768)+' 個','bold')).join('');
+ const formula='512 × '+r+' ＋ '+r+' × 64 = '+fmt(n);
+ const saving='更新するパラメータ数を '+((1-p)*100).toFixed(1)+'% 削減';
+ const panel=['#f3f7fa','#f3f7fa'];
+ return mobile.matches?rect(210,635,414,128,panel)+bars(92,590,220)+t(210,650,formula)+t(210,680,saving,'saving'):
+ rect(380,326,756,72,panel)+bars(99,311,248)+t(592,310,formula)+t(592,340,saving,'saving');
+}
+function render(){
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',tab===i));
+ document.querySelector('#control').hidden=tab===2;
+ document.querySelector('#stats').hidden=tab!==2;
+ svg.style.display=tab===2?'none':'block';
+ if(tab===2)return;
+ const r=Number(rank.value);
+ svg.setAttribute('viewBox',mobile.matches?'0 0 420 700':'0 0 760 364');
+ svg.setAttribute('aria-label',(tab?'元の重み W と変化分 AB':'フルファインチューニングと LoRA')+' の比較。ランクが '+r+' のとき、更新するパラメータは '+fmt(576*r)+' 個です。');
+ svg.innerHTML='<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#49627b"/></marker></defs>'+
+ (tab?matrices(r):overview(r))+counts(r);
+}
+buttons.forEach((b,i)=>b.onclick=()=>{tab=i;render()});
+rank.onchange=render;
+mobile.onchange=render;
+render();
+</script>
+</html>
