@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BERTの計算の流れ</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.45 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 2px; min-height: 26px; }
+  button { font: inherit; font-size: 13.5px; padding: 1px 8px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  button.back { background: #fff3d6; border-color: #d0711a; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { text-anchor: middle; fill: #222; font-size: 13px; }
+  .lab { text-anchor: start; font-size: 11.5px; fill: #666; }
+  .math { display: flex; justify-content: center; align-items: center; height: 100%; white-space: nowrap; font-size: 15px; }
+  #note { min-height: 44px; font-size: 14.5px; }
+  .line { fill: none; stroke: #777; stroke-width: 1.8; marker-end: url(#f); }
+  .line.skip { stroke-dasharray: 6 4; stroke-width: 1.6; }
+  .line.plain { marker-end: none; stroke: #bbb; }
+  .box { stroke: #444; stroke-width: 1.5; }
+  .pick { cursor: pointer; }
+  .pick:hover .box { fill: #ffe9a8; }
+  .todo { opacity: .12; }
+  .now { animation: in .35s both; }
+  .now .line { stroke-width: 3.2; stroke: #444; }
+  .now .box { stroke-width: 3; }
+  .now .line.skip { animation: flow .6s linear infinite; }
+  .pulse { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes in { from { opacity: .12; } to { opacity: 1; } }
+  @keyframes flow { to { stroke-dashoffset: -10; } }
+  @keyframes pulse { 50% { opacity: .35; } }
+</style>
+</head>
+<body>
+<div class="bar" id="bar"></div>
+<svg id="net" viewBox="0 0 760 332" role="img" aria-label="BERTの計算の流れ"></svg>
+<div id="note" aria-live="polite"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const tex = src => window.katex ? katex.renderToString(src, { throwOnError: false }) : src;
+const sym = (cx, cy, src, w = 60) => `<foreignObject x="${cx - w / 2}" y="${cy - 14}" width="${w}" height="28"><div class="math">${tex(src)}</div></foreignObject>`;
+
+const TOK = ["[CLS]", "my", "dog", "is", "cute", "[SEP]", "he", "likes", "play", "##ing", "[SEP]"];
+const SEG = TOK.map((_, i) => i <= 5 ? 0 : 1);
+const N = TOK.length, X = i => 118 + i * 56;
+const part = (step, phase, body) => `<g data-step="${step}" data-phase="${phase}">${body}</g>`;
+const arrow = (d, cls = "") => `<path class="line ${cls}" d="${d}"/>`;
+const esc = w => w.replace("<", "&lt;");
+const E = (name, sub) => `${name}<tspan dy="3" style="font-size:9.5px">${sub}</tspan>`;
+const rect = (cx, y, w, h, fill, stroke, label, cls = "") => `<rect class="box ${cls}" x="${cx - w / 2}" y="${y}" width="${w}" height="${h}" rx="4" style="fill:${fill};stroke:${stroke}"/>` + (label ? `<text x="${cx}" y="${y + h / 2 + 4}" style="font-size:12px">${label}</text>` : "");
+const cells = (cx, y, fills, strokes, cw = 11, ch = 13) => fills.map((f, d) => `<rect x="${cx - fills.length * cw / 2 + d * cw}" y="${y}" width="${cw}" height="${ch}" fill="${f}" stroke="${strokes}"/>`).join("");
+
+const FILL = { x: ["#d6e4f5", "#e8f0fa", "#bcd3ee", "#cfe0f3"], o: "#eaf3fc", cls: "#5aa7f0" };
+
+// ---- 全体図 ----
+function overview() {
+  let s = `<defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>`;
+  // 1: 入力
+  s += part(1, 0, `<text class="lab" x="8" y="325">Input</text>` + TOK.map((w, i) => `<text x="${X(i)}" y="325" style="font-size:12.5px;fill:${w.startsWith("##") ? "#c33" : "#222"}">${esc(w)}</text>` + arrow(`M${X(i)} 313V303`)).join(""));
+  // 2〜4: 3 つの埋め込み
+  s += part(2, 0, `<text class="lab" x="8" y="297">Token Emb.</text>` + TOK.map((w, i) => rect(X(i), 284, 50, 16, "#fff2cc", "#d6b656", E("E", esc(w)))).join(""));
+  s += part(3, 0, `<text class="lab" x="8" y="269">Segment Emb.</text>` + TOK.map((w, i) => `<text x="${X(i)}" y="282" style="font-size:13px;font-weight:bold">+</text>` + rect(X(i), 256, 50, 16, SEG[i] ? "#86d481" : "#c4ebc0", "#4a9a46", E("E", SEG[i] ? "B" : "A"))).join(""));
+  s += part(4, 0, `<text class="lab" x="8" y="241">Position Emb.</text>` + TOK.map((w, i) => `<text x="${X(i)}" y="254" style="font-size:13px;font-weight:bold">+</text>` + rect(X(i), 228, 50, 16, "#f0f0f0", "#888", E("E", i))).join(""));
+  // 5: 合計
+  s += part(5, 0, `<text class="lab" x="8" y="205">入力埋め込み</text>` + TOK.map((w, i) => arrow(`M${X(i)} 226V211`) + cells(X(i), 197, FILL.x, "#5a8ac4", 11, 13)).join(""));
+  // 6: Encoder を 12 層重ねる
+  s += part(6, 0, TOK.map((w, i) => `<path class="line plain" d="M${X(i)} 195V44"/>`).join(""));
+  s += part(6, 1, `<rect x="36" y="34" width="682" height="124" rx="16" fill="none" stroke="#f3d83a" stroke-width="3"/>` +
+    [[42, 12], [90, 2], [120, 1]].map(([y, n]) => `<g class="pick" data-enc="${n}" tabindex="0" role="button" aria-label="Encoder ${n} の中身を見る">` + `<text class="lab" x="${n > 9 ? 16 : 22}" y="${y + 16}" style="font-size:13px;fill:#444">${n}</text>` + `<rect class="box" x="62" y="${y}" width="646" height="22" rx="6" style="fill:#e3f5e1"/><text x="385" y="${y + 15}" style="font-size:13px;fill:#444">ENCODER</text></g>`).join("") +
+    `<text x="385" y="86" style="font-size:20px;font-weight:bold">⋮</text>` +
+    `<text x="680" y="135" class="pulse" style="font-size:12px;fill:#b25a00;text-anchor:end">▶ クリックで中身を見る</text>`);
+  s += part(6, 2, TOK.map((w, i) => arrow(`M${X(i)} 195V146`)).join(""));
+  // 7: 出力
+  s += part(7, 0, `<text class="lab" x="8" y="17">出力 h</text>` + TOK.map((w, i) => arrow(`M${X(i)} 40V24`) + cells(X(i), 7, [0, 1, 2, 3].map(() => i ? FILL.o : FILL.cls), i ? "#b8cfe6" : "#2f7fd0", 11, 13)).join(""));
+  return s;
+}
+
+// ---- Encoder の内部 ----
+let sel = 4;
+function attnWeights(s) {
+  const e = TOK.map((_, j) => Math.exp(-0.45 * Math.abs(s - j) + ([0, 5, 10].includes(j) ? .7 : 0))), sum = e.reduce((a, b) => a + b);
+  return e.map(v => v / sum);
+}
+const Cw = 11;
+function detail(k) {
+  const a = attnWeights(sel);
+  let s = `<defs><marker id="f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555"/></marker></defs>`;
+  const vecRow = (y, fill, stroke) => TOK.map((w, i) => cells(X(i), y, [fill, fill, fill, fill], stroke, Cw, 13)).join("");
+  const bar = (y, h, fill, stroke, label) => `<rect class="box" x="62" y="${y}" width="646" height="${h}" rx="6" style="fill:${fill};stroke:${stroke}"/><text x="385" y="${y + h / 2 + 4.5}" style="font-size:13px">${label}</text>`;
+  const cols = (y1, y2) => TOK.map((w, i) => arrow(`M${X(i)} ${y1}V${y2}`)).join("");
+  const words = TOK.map((w, i) => `<g class="pick" data-sel="${i}"><text x="${X(i)}" y="302" style="font-size:12px;font-weight:${i === sel ? "bold" : "normal"};fill:${i === sel ? "#a53cc0" : "#222"}">${esc(w)}</text><rect x="${X(i) - 26}" y="292" width="52" height="14" fill="transparent"/></g>`).join("");
+  // 1: 入力
+  s += part(1, 0, `<text class="lab" x="8" y="274">x</text>` + words + vecRow(266, "#d6e4f5", "#5a8ac4") +
+    `<rect x="${X(sel) - 25}" y="263" width="50" height="19" rx="3" fill="none" stroke="#a53cc0" stroke-width="2.5"/>`);
+  // 2: Multi-Head Self-Attention(双方向)
+  s += part(2, 0, bar(194, 22, "#fdebd8", "#444", "Multi-Head Self-Attention(12 ヘッド)") +
+    TOK.map((w, j) => `<path d="M${X(sel)} 264L${X(j)} 218" fill="none" stroke="#a53cc0" stroke-width="${1 + a[j] * 9}" stroke-opacity="${.2 + a[j] * .8}"/>` + `<text x="${X(j)}" y="${232 + (j === sel ? 0 : 0)}" style="font-size:9.5px;fill:#7a2d90">${Math.round(a[j] * 100)}%</text>`).join(""));
+  s += part(2, 1, TOK.map((w, i) => arrow(`M${X(i)} 194V186`)).join("") + `<text class="lab" x="8" y="180">z</text>` + vecRow(170, "#ffd0e6", "#d6408a"));
+  // 3: Add & Norm
+  s += part(3, 0, `<path class="line skip" d="M${X(0) - 28} 273H44V150H60"/>`);
+  s += part(3, 1, TOK.map((w, i) => arrow(`M${X(i)} 170V162`)).join("") + bar(140, 20, "#fff", "#99cc00", `<tspan style="fill:#6c8f00;font-weight:bold">Add &amp; Norm</tspan>`) + TOK.map((w, i) => arrow(`M${X(i)} 140V129`)).join("") + `<text class="lab" x="8" y="124">u</text>` + vecRow(114, "#d9ec9a", "#8aa800"));
+  // 4: Feed Forward
+  s += part(4, 0, TOK.map((w, i) => arrow(`M${X(i)} 114V106`) + rect(X(i), 84, 46, 20, "#e3f0fb", "#444", "FFN")).join("") + TOK.map((w, i) => arrow(`M${X(i)} 84V77`)).join("") + `<text class="lab" x="8" y="72">f</text>` + vecRow(62, "#b3d9ff", "#2f7fd0"));
+  // 5: Add & Norm → 出力
+  s += part(5, 0, `<path class="line skip" d="M${X(0) - 28} 121H44V42H60"/>`);
+  s += part(5, 1, TOK.map((w, i) => arrow(`M${X(i)} 62V54`)).join("") + bar(32, 20, "#e6f5cf", "#99cc00", `<tspan style="fill:#6c8f00;font-weight:bold">Add &amp; Norm</tspan>`) + TOK.map((w, i) => arrow(`M${X(i)} 32V21`)).join("") +
+    `<text class="lab" x="8" y="17">出力</text>` + vecRow(7, "#8fd68a", "#3f9a3a"));
+  return s;
+}
+
+// ---- 説明 ----
+const OV_STEPS = ["① 入力", "② Token", "③ Segment", "④ Position", "⑤ 合計", "⑥ Encoder", "⑦ 出力"];
+const DT_STEPS = ["① 入力", "② Self-Attention", "③ Add&Norm", "④ Feed Forward", "⑤ Add&Norm"];
+const OV_NOTE = [
+  `入力テキストをトークンに分けます。先頭に <code>[CLS]</code>、文の区切りに <code>[SEP]</code> を入れます。語彙にない語は「play」と「##ing」のように、サブワードに分けられます。`,
+  `<b>トークン埋め込み</b>:各トークンに対応するベクトル ${tex("E_{token}")} を引いてきます。`,
+  `<b>セグメント埋め込み</b>:どちらの文に属するかを表すベクトルです。1 つ目の文は ${tex("E_A")}、2 つ目の文は ${tex("E_B")} です。`,
+  `<b>位置埋め込み</b>:トークンの位置を表すベクトル ${tex("E_0, E_1, \\dots")} です。BERT では学習によって決まります。`,
+  `3 つを足して、入力埋め込みを作ります:${tex("x_i = E_{token} + E_{segment} + E_{position}")}`,
+  `入力埋め込みを、Transformer の Encoder を重ねた層に入力します(BERT-base は 12 層)。各 Encoder は同じ構造で、入力と出力は同じサイズです。<br><b>Encoder をクリックすると、中の計算を見られます。</b>`,
+  `出力は、各トークンに対応する<b>文脈化された埋め込み</b> ${tex("h_i")} です。入力文全体の文脈を考慮しています。<br>先頭の <code>[CLS]</code>(青)の埋め込みは、文全体の情報を要約するように設計されています。`,
+];
+const DT_NOTE = k => [
+  `Encoder ${k} への入力 ${tex("x_i")} です(${k === 1 ? "トークン・セグメント・位置の 3 つの埋め込みの和" : "1 つ下の Encoder の出力"})。トークンごとに 1 つのベクトルが入ります。`,
+  `<b>Multi-Head Self-Attention</b>:各トークンが、<b>前後すべてのトークン</b>を参照して、文脈を集めます(BERT にはマスクがありません)。<br>例:「${esc(TOK[sel])}」の重み(下の単語をクリックすると変えられます)。12 個のヘッドが並列に計算し、結果を連結します。`,
+  `<b>残差接続とレイヤ正規化</b>:入力 ${tex("x_i")} を ${tex("z_i")} に足し(破線)、正規化します。${tex("u_i = \\mathrm{LayerNorm}(x_i + z_i)")}`,
+  `<b>Feed Forward</b>:各トークンを<b>独立に</b>、同じ重みで処理します。${tex("f_i = W_2\\,\\mathrm{GELU}(W_1 u_i + b_1) + b_2")}<br>BERT-base では 768 次元 → 3072 次元 → 768 次元です。`,
+  `もう一度、残差接続とレイヤ正規化を行います:${tex("h_i = \\mathrm{LayerNorm}(u_i + f_i)")}<br>${k < 12 ? `この出力が、Encoder ${k + 1} の入力になります。` : "これが BERT の出力(文脈化された埋め込み)です。"}`,
+];
+
+// ---- 操作 ----
+let view = "overview", k = 1, t = 7, timer = null, shown = false;
+const steps = () => view === "overview" ? OV_STEPS : DT_STEPS;
+function render(animate = true) {
+  $("net").innerHTML = view === "overview" ? overview() : detail(k);
+  [...$("net").querySelectorAll("[data-step]")].forEach(el => {
+    const step = +el.dataset.step;
+    if (!shown) return;
+    if (step > t) el.classList.add("todo");
+    else if (step === t && animate) { el.style.animationDelay = `${el.dataset.phase * .25}s`; el.classList.add("now"); }
+  });
+  $("note").innerHTML = shown ? (view === "overview" ? OV_NOTE[t - 1] : DT_NOTE(k)[t - 1]) :
+    view === "overview" ? ""
+      : `<b>Encoder ${k} の内部</b>:Self-Attention と Feed Forward の 2 つの処理があり、それぞれの後に Add&amp;Norm が入ります。ボタンで 1 段ずつ確認できます。`;
+  // ボタン
+  const bar = $("bar");
+  bar.innerHTML = "";
+  const add = (label, fn, pressed, cls = "") => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; if (pressed !== undefined) b.setAttribute("aria-pressed", pressed); b.onclick = fn; bar.appendChild(b); return b; };
+  if (view === "detail") add("◀ 全体に戻る", () => { stop(); view = "overview"; shown = false; render(); }, undefined, "back");
+  steps().forEach((label, i) => add(label, () => { stop(); shown = true; t = i + 1; render(); }, shown && t === i + 1));
+  add("全体", () => { stop(); shown = false; render(); }, !shown);
+  add(timer ? "停止" : "自動再生", () => { if (timer) { stop(); return render(); } shown = true; t = 1; render(); timer = setInterval(() => { if (t >= steps().length) { stop(); render(); } else { t++; render(); } }, 3000); render(); });
+}
+function stop() { clearInterval(timer); timer = null; }
+function open(n) { stop(); view = "detail"; k = n; shown = false; render(); }
+$("net").onclick = e => {
+  const enc = e.target.closest("[data-enc]"), tk = e.target.closest("[data-sel]");
+  if (enc && view === "overview") return open(+enc.dataset.enc);
+  if (tk && view === "detail") { sel = +tk.dataset.sel; render(false); }
+};
+$("net").onkeydown = e => { const enc = e.target.closest("[data-enc]"); if (enc && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(+enc.dataset.enc); } };
+document.onkeydown = e => { if (e.key === "Escape" && view === "detail") { stop(); view = "overview"; shown = false; render(); } };
+render();
+</script>
+</body>
+</html>

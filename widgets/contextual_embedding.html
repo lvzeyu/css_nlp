@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>静的な埋め込みと文脈化された埋め込み</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 3px 8px; background: #fff; color: #222; font: 15px/1.5 system-ui, sans-serif; }
+  .bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 3px; }
+  button { font: inherit; font-size: 13.5px; padding: 1px 8px; border: 1px solid #999; border-radius: 6px; background: #f5f5f5; cursor: pointer; }
+  button[aria-pressed=true] { background: #333; border-color: #333; color: #fff; }
+  .main { display: flex; gap: 12px; align-items: flex-start; }
+  svg { display: block; flex: 0 0 58%; width: 58%; height: auto; background: #fcfcfc; border: 1px solid #eee; border-radius: 6px; }
+  .side { flex: 1; min-width: 0; }
+  #list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+  #list button { text-align: left; font-size: 13px; padding: 0 8px; }
+  #list button[aria-pressed=true] { background: #fde0e0; border-color: #e55; color: #222; }
+  #note { font-size: 14.5px; }
+  @media (max-width: 640px) { .main { flex-direction: column; } svg { flex: none; width: 100%; } }
+  svg text { text-anchor: middle; fill: #222; font-size: 12px; pointer-events: none; }
+  .mv { transition: transform .8s ease-in-out; }
+  .fade { transition: opacity .5s; }
+  .pt { cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="st">Word2vec(静的な埋め込み)</button>
+  <button id="ct">BERT(文脈化された埋め込み)</button>
+</div>
+<div class="main">
+  <svg id="net" viewBox="0 0 500 400" role="img" aria-label="「高い」の埋め込みの比較"></svg>
+  <div class="side">
+    <div id="list"></div>
+    <div id="note" aria-live="polite"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const el = (name, attrs = {}, parent = $("net")) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
+
+// 「高い」が使われる文脈。pos は BERT の埋め込みを 2 次元に表したイメージ、side はラベルを置く向き
+const CTX = [
+  { w: "位置", s: "高い位置に棚がある", pos: [300, 105], sense: "高さ" },
+  { w: "バスケットリング", s: "バスケットリングは高い", pos: [372, 62], sense: "高さ", side: -1 },
+  { w: "ビルの高さ", s: "このビルはとても高い", pos: [372, 150], sense: "高さ", side: -1 },
+  { w: "富士山", s: "富士山は高い", pos: [405, 108], sense: "高さ" },
+  { w: "指輪", s: "この指輪は高い", pos: [175, 232], sense: "値段" },
+  { w: "価格", s: "価格が高い", pos: [118, 262], sense: "値段" },
+  { w: "ステーキ", s: "このステーキは高い", pos: [60, 305], sense: "値段" },
+  { w: "通信料金", s: "通信料金が高い", pos: [135, 318], sense: "値段" },
+  { w: "パソコン", s: "パソコンは高い", pos: [58, 352], sense: "値段" },
+];
+const STATIC = [235, 205];   // Word2vec の「高い」は 1 つだけ
+// 比べるための単語(意味が近い単語は、近くに並ぶ)
+const REF = [
+  ["標高", 318, 40], ["山", 462, 160], ["身長", 232, 128], ["ビル", 330, 188],
+  ["値段", 215, 275], ["料金", 215, 330], ["費用", 40, 232], ["安い", 168, 372],
+];
+
+let mode = "ctx", sel = 4;
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// 背景:そのほかの単語
+for (let i = 0; i < 90; i++) {
+  const x = 20 + rnd() * 460, y = 20 + rnd() * 360;
+  if (CTX.some(c => Math.hypot(c.pos[0] - x, c.pos[1] - y) < 26) || REF.some(r => Math.hypot(r[1] - x, r[2] - y) < 26)) continue;
+  el("circle", { cx: x, cy: y, r: 2 + rnd() * 5, fill: "#ccc", "fill-opacity": .55 });
+}
+// 意味の領域
+const regions = [
+  el("ellipse", { cx: 375, cy: 105, rx: 125, ry: 90, fill: "#d9ecff", "fill-opacity": .55, class: "fade" }),
+  el("ellipse", { cx: 125, cy: 292, rx: 140, ry: 98, fill: "#ffe6cc", "fill-opacity": .6, class: "fade" }),
+];
+const regionLabels = [
+  el("text", { x: 400, y: 20, class: "fade", style: "font-size:13px;fill:#2f7fd0" }), el("text", { x: 130, y: 393, class: "fade", style: "font-size:13px;fill:#d0711a" }),
+];
+regionLabels[0].textContent = "「高さ」の意味"; regionLabels[1].textContent = "「値段」の意味";
+// 参照の単語
+REF.forEach(([w, x, y]) => { el("circle", { cx: x, cy: y, r: 4, fill: "#999" }); el("text", { x, y: y - 8, style: "font-size:11.5px;fill:#666" }).textContent = w; });
+el("text", { x: 8, y: 14, style: "text-anchor:start;font-size:10.5px;fill:#aaa" }).textContent = "意味空間のイメージ(2 次元)";
+
+// 「高い」の点
+const pts = CTX.map((c, i) => {
+  const g = el("g", { class: "pt mv" });
+  g.dataset.i = i;
+  const dot = el("circle", { r: 9, fill: "#f26a6a", "fill-opacity": .85, stroke: "#fff", "stroke-width": 1.5 }, g);
+  const lab = el("text", { x: c.side ? -14 : 14, y: 4, class: "fade", style: `text-anchor:${c.side ? "end" : "start"};font-size:12.5px` }, g);
+  lab.textContent = `高い(${c.w})`;
+  return { g, dot, lab };
+});
+const single = el("text", { x: 0, y: 0, class: "fade", style: "font-size:17px;font-weight:bold;fill:#c33" });
+single.textContent = "高い";
+const singleG = el("g", { class: "mv" }); singleG.appendChild(single); single.setAttribute("y", -20);
+const q = el("text", { x: 0, y: 40, class: "fade", style: "font-size:12px;fill:#c33" }, singleG); q.textContent = "どちらの意味?(平均的な 1 つのベクトル)";
+
+function nearest(p) {
+  return REF.map(([w, x, y]) => [w, Math.hypot(x - p[0], y - p[1])]).sort((a, b) => a[1] - b[1]).slice(0, 3).map(a => a[0]);
+}
+
+function render() {
+  const st = mode === "static";
+  pts.forEach((p, i) => {
+    const [x, y] = st ? STATIC : CTX[i].pos;
+    p.g.style.transform = `translate(${x}px, ${y}px)`;
+    p.lab.style.opacity = st ? 0 : 1;
+    const on = i === sel;
+    p.dot.setAttribute("r", on ? 12 : 9);
+    p.dot.setAttribute("stroke", on ? "#222" : "#fff");
+    p.dot.setAttribute("stroke-width", on ? 2.5 : 1.5);
+  });
+  singleG.style.transform = `translate(${STATIC[0]}px, ${STATIC[1]}px)`;
+  single.style.opacity = q.style.opacity = st ? 1 : 0;
+  regions.forEach(r => r.style.opacity = st ? 0 : 1);
+  regionLabels.forEach(r => r.style.opacity = st ? 0 : 1);
+  $("st").setAttribute("aria-pressed", st);
+  $("ct").setAttribute("aria-pressed", !st);
+  [...$("list").children].forEach((b, i) => b.setAttribute("aria-pressed", i === sel));
+
+  const c = CTX[sel], pos = st ? STATIC : c.pos;
+  $("note").innerHTML = st
+    ? `<b>Word2vec</b>:「高い」には<b>ベクトルが 1 つだけ</b>です。どの文に出てきても、同じベクトルになります。<br>文が違っても同じなので、〈高さ〉と〈値段〉の意味が混ざった位置にあります。<br>近い単語:${nearest(pos).join("、")}(意味が混ざっています)`
+    : `<b>BERT</b>:周りの単語(文脈)を見て、<b>文ごとに別のベクトル</b>を作ります。<br>「${c.s}」の「高い」は〈${c.sense}〉の意味なので、${c.sense}に関係する単語の近くに来ます。<br>近い単語:${nearest(pos).join("、")}`;
+}
+
+CTX.forEach((c, i) => {
+  const b = document.createElement("button");
+  b.textContent = `${i + 1}. ${c.s}`;
+  b.onclick = () => { sel = i; render(); };
+  $("list").appendChild(b);
+});
+$("net").onclick = e => { const g = e.target.closest("[data-i]"); if (g && mode === "ctx") { sel = +g.dataset.i; render(); } };
+$("st").onclick = () => { mode = "static"; render(); };
+$("ct").onclick = () => { mode = "ctx"; render(); };
+// 最初は静的な埋め込みを見せてから、文脈化された埋め込みに切り替える
+mode = "static"; render();
+</script>
+</body>
+</html>
