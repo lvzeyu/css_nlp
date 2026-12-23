@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformer で訳文ができるまで</title>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
+<style>
+  body { max-width: 820px; }
+  .bar { gap: 6px; }
+  #count { margin-inline: 4px; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .translation { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .translation strong { margin-right: auto; font-size: 18px; }
+  .translation button { padding: 4px 8px; background: white; }
+  .translation .done { background: #e1f3ef; color: #125e57; border-color: #9acfc4; }
+  .translation button[aria-pressed=true] { background: #125e57; color: white; border-color: #125e57; }
+  .flow {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) 64px minmax(0,1fr);
+    grid-template-rows: auto auto auto auto auto auto auto;
+    align-items: stretch;
+    text-align: center;
+    font-size: 16px;
+    line-height: 1.3;
+  }
+  .node {
+    position: relative; width: 100%; display: grid; align-content: center;
+    border-color: var(--edge); background: var(--bg); color: #1c3348;
+    padding: 5px 3px; font-size: inherit; font-weight: 600;
+  }
+  .node::before {
+    position: absolute; content: "↑"; left: 50%; bottom: 100%;
+    transform: translateX(-50%); line-height: 18px; height: 18px; color: #526b80;
+  }
+  .node.current { outline: 3px solid #184f77; outline-offset: 1px; }
+  .node.current::before { color: #125e57; }
+  .node::before, .decoder::before { font: bold 18px/18px Arial, sans-serif; }
+  .node.later { background: #f6f8fa; border-color: #cbd5e1; color: #546679; }
+  .node:hover { filter: brightness(.96); }
+  .node:focus-visible { box-shadow: inset 0 0 0 3px #007865; }
+  .norm {
+    display: block; background: #fcf3c9; border-bottom: 1px solid #dac779;
+    border-radius: 6px 6px 0 0; margin: -5px -3px 4px; padding: 2px;
+    color: #705714; font-size: 14px; font-weight: 500;
+  }
+  .later .norm { background: #edf1f6; color: #546679; border-color: #cbd5e1; }
+  .att { --bg: #ffebd1; --edge: #dfa152; }
+  .ff { --bg: #dff1fc; --edge: #78acd3; }
+  .embed { --bg: #fce6ec; --edge: #d99ab0; }
+  .linear { --bg: #edeafa; --edge: #aaa0db; }
+  .soft { --bg: #dcf4e9; --edge: #68b49b; }
+  .stack {
+    display: grid; grid-template-columns: minmax(0,1fr); gap: 18px;
+    padding: 8px 12px 12px; border: 1px solid #bfccd9; border-radius: 12px;
+    background: #f7f9fc;
+  }
+  .stack strong { font-size: 15px; color: #465e74; margin-bottom: -8px; }
+  .stack .node:first-of-type::before, .soft::before { display: none; }
+  .encoder { grid-area: 4 / 1 / 6 / 2; }
+  .decoder { grid-area: 3 / 3 / 6 / 4; grid-template-rows: auto 1fr 1fr 1fr; }
+  .decoder { position: relative; }
+  .decoder::before { content: "↑"; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); color: #526b80; }
+  .embed { margin-top: 18px; }
+  .linear { grid-area: 2 / 3; margin-bottom: 18px; }
+  .soft { grid-area: 1 / 3; margin-bottom: 18px; }
+  .source { grid-area: 6 / 1; }
+  .target { grid-area: 6 / 3; }
+  .tokens { padding: 5px 0 0; font-size: 16px; align-self: center; }
+  #prefix { grid-area: 7 / 3; }
+  .bridge {
+    grid-area: 3 / 2 / 6 / 3; margin-top: 55px; color: #536b81; align-self: center;
+    font-weight: bold; font-size: 15px;
+  }
+  .bridge::after {
+    display: block; content: ""; height: 10px; background: currentColor;
+    clip-path: polygon(0 40%, 82% 40%, 82% 0, 100% 50%, 82% 100%, 82% 60%, 0 60%);
+  }
+  .bridge.active { color: #a1392d; }
+  .decoder .node[data-step="5"]::before { content: "Q ↑"; font-size: 14px; }
+  .bridge.active::after { animation: send 1.4s ease-in-out infinite alternate; }
+  @keyframes send { from { opacity: .55; } to { opacity: 1; } }
+  #scores { grid-area: 1 / 1 / 4 / 2; align-self: center; margin-bottom: 10px; text-align: left; }
+  #scores strong { color: #125e57; }
+  .candidate { display: grid; grid-template-columns: 4em 1fr 3.4em; align-items: center; gap: 5px; margin-top: 6px; font-size: 15px; }
+  .candidate span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .track { background: #e9eef4; border-radius: 4px; }
+  .track i { display: block; background: #8ca4ba; height: 9px; border-radius: 4px; }
+  .candidate:first-of-type i { background: #18816e; }
+  .sample { color: #546679; font-size: 14px; margin-top: 5px; }
+  @media (max-width: 540px) {
+    .flow { grid-template-columns: minmax(0,1fr) 39px minmax(0,1fr); font-size: 14px; }
+    .stack { padding: 7px 5px 10px; }
+    .stack strong, .tokens, .bridge, .norm { font-size: 13px; }
+    .candidate { font-size: 13px; gap: 2px; }
+    .translation strong { width: 100%; }
+    .translation button { padding-inline: 5px; }
+    .bar { gap: 4px; }
+    #play { margin-left: auto; min-width: 0; }
+    #count { margin: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .bridge.active::after { animation: none; } }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="all">全体</button>
+  <button id="prev">◀ 戻る</button>
+  <span id="count"></span>
+  <button id="next">次へ ▶</button>
+  <button id="play">自動再生</button>
+</div>
+<div class="translation" id="translation" role="group" aria-label="予測する位置">
+  <strong>I like cats. → 猫が好きです。</strong>
+</div>
+<div class="flow">
+  <div id="scores"></div>
+  <div class="stack encoder">
+    <strong>Encoder × N</strong>
+    <button class="node ff" data-step="3"><span class="norm">Add &amp; Norm</span>Feed Forward</button>
+    <button class="node att" data-step="2"><span class="norm">Add &amp; Norm</span>Self-Attention</button>
+  </div>
+  <button class="node embed source" data-step="1">埋め込み ＋ 位置</button>
+  <div class="tokens" style="grid-area: 7 / 1">I &nbsp; like &nbsp; cats &nbsp; .</div>
+  <div class="bridge" id="kv">K, V</div>
+  <div class="stack decoder">
+    <strong>Decoder × N</strong>
+    <button class="node ff" data-step="7"><span class="norm">Add &amp; Norm</span>Feed Forward</button>
+    <button class="node att" data-step="6"><span class="norm">Add &amp; Norm</span>Cross-Attention</button>
+    <button class="node att" data-step="5"><span class="norm">Add &amp; Norm</span>Masked Self-Attention</button>
+  </div>
+  <button class="node embed target" data-step="4">埋め込み ＋ 位置</button>
+  <div class="tokens" id="prefix"></div>
+  <button class="node linear" data-step="8">Linear</button>
+  <button class="node soft" data-step="9">Softmax</button>
+</div>
+<div id="note" aria-live="polite"></div>
+<script>
+const $ = id => document.getElementById(id);
+// 説明用の候補とロジット。各行で最大の候補を次の入力に加える。
+const examples = [
+  [["猫", 3.2], ["犬", 1.4], ["私", 0.9]],
+  [["が", 2.8], ["は", 2.1], ["を", 0.5]],
+  [["好き", 3.5], ["苦手", 0.6], ["見える", 0.2]],
+  [["です", 3.0], ["だ", 1.7], ["な", 0.3]],
+  [["。", 3.3], ["！", 1.8], ["か", 0.9]],
+  [["<EOS>", 4.1], ["猫", 0.4], ["私", 0.2]]
+];
+const words = examples.map(row => row[0][0]);
+const nodes = [...document.querySelectorAll("[data-step]")];
+const last = nodes.length;
+let step = 0, position = 0, timer = null;
+const choices = words.map((word, i) => {
+  const b = document.createElement("button");
+  b.textContent = word;
+  b.onclick = () => { stop(); position = i; step = last; render(); };
+  $("translation").append(b);
+  return b;
+});
+function scores() {
+  const row = examples[position];
+  const total = row.reduce((sum, [,x]) => sum + Math.exp(x), 0);
+  const linear = step === 8;
+  $("scores").innerHTML = "<strong>" + (linear ? "候補のスコア" : "次の語の確率") + "</strong>";
+  for (const [word, x] of row) {
+    const line = document.createElement("div");
+    line.className = "candidate";
+    const p = Math.exp(x) / total;
+    line.innerHTML = '<span></span><div class="track"><i></i></div><span></span>';
+    line.firstChild.textContent = word;
+    line.querySelector("i").style.width = (linear ? x / row[0][1] : p) * 100 + "%";
+    line.lastChild.textContent = linear ? x.toFixed(1) : (p * 100).toFixed(1) + "%";
+    $("scores").append(line);
+  }
+  $("scores").insertAdjacentHTML("beforeend", '<div class="sample">説明用の3候補</div>');
+}
+function render() {
+  const end = step === last && position === words.length - 1;
+  const prefix = words.slice(0, position).join("");
+  const word = words[position];
+  const notes = [
+    ["英語の一文から、どうやって訳文を作る？", "左のエンコーダは英文を一度だけ読み取ります。右のデコーダはその結果を何度も参照しながら、訳文を一語ずつ伸ばします。"],
+    ["単語と語順を一緒に伝える", "「I」「like」「cats」とピリオドをそれぞれベクトルに変え、文の何番目にあるかを表すベクトルを足します。"],
+    ["英文の中で、単語どうしが情報をやり取りする", "「like」の位置からは、誰が好きなのかを表す「I」も、何が好きなのかを表す「cats」も参照できます。各ヘッドで情報を集め、もとの入力を足して正規化します。"],
+    ["英文の情報をデコーダに渡す", "Feed Forward は各位置のベクトルを同じ重みで個別に変換します。残差接続と正規化を経て、次の層に渡します。N 層目の出力は、訳し終わるまで使います。"],
+    [position ? "「" + prefix + "」の続きを考える" : "訳し始めに何を入れる？", "最初の入力は開始記号 <BOS> です。" + (position ? "その後ろに、これまでに選んだ「" + prefix + "」が続きます。" : "まだ日本語は一語もありません。") + "こちらも埋め込みに位置の情報を足します。"],
+    ["訳文の先はまだ見えない", "各位置から参照できるのは、自分とそれより前の位置だけです。" + (position ? "今の最後の位置からは、開始記号と「" + prefix + "」が見えます。" : "今は開始記号しかないので、参照できるのもその位置だけです。")],
+    ["訳文から Query、英文から Key と Value", "デコーダが作った Query と、英文の各位置から作った Key を照らし合わせます。その重みで Value を足し合わせると、次の一語に必要な英文の情報が届きます。"],
+    ["英文と訳文の情報を組み合わせたあとで", "各位置の表現を Feed Forward で変換します。図の黄色い部分では、処理前の入力を足して正規化します。これを含むデコーダ層を N 層通ったら、最後の位置のベクトルを取り出します。"],
+    ["次の一語にスコアをつける", "線形層が最後のベクトルを語彙の数だけあるスコア（ロジット）に変えます。ここでは候補を3つに絞り、説明用の数値で計算します。"],
+    [end ? "終了記号 <EOS> で翻訳が完了" : "次に選ぶのは「" + word + "」", "Softmax でスコアを合計が1の確率に変えます。" + (end ? "終了記号は訳文には加えません。完成した訳文は「" + prefix + "」です。" : "この例では確率が一番高い「" + word + "」を選び、次のデコーダの入力に加えます。")]
+  ];
+  $("prefix").textContent = ["<BOS>", ...words.slice(0, position)].join(" ");
+  $("count").textContent = step ? step + " / " + last : "";
+  $("all").setAttribute("aria-pressed", step === 0);
+  $("prev").disabled = !step;
+  $("next").disabled = end;
+  $("play").textContent = timer ? "停止" : "自動再生";
+  $("kv").classList.toggle("active", step === 6);
+  for (const node of nodes) {
+    const k = +node.dataset.step;
+    node.classList.toggle("current", k === step);
+    node.classList.toggle("later", step > 0 && k > step);
+    node.setAttribute("aria-current", k === step ? "step" : "false");
+  }
+  choices.forEach((b,i) => {
+    b.classList.toggle("done", i < position);
+    b.setAttribute("aria-pressed", step > 0 && i === position);
+  });
+  scores();
+  const title = document.createElement("b");
+  title.textContent = notes[step][0];
+  $("note").replaceChildren(title, notes[step][1]);
+}
+function stop() { clearInterval(timer); timer = null; }
+function move(delta) {
+  if (delta > 0 && step === last) {
+    if (position === words.length - 1) stop();
+    else { position++; step = 4; }
+  } else if (delta < 0 && step === 4 && position) {
+    position--; step = last;
+  } else step += delta;
+  if (step === last && position === words.length - 1) stop();
+  render();
+}
+for (const node of nodes) node.onclick = () => {
+  stop(); step = +node.dataset.step;
+  if (step < 4) position = 0;
+  render();
+};
+$("all").onclick = () => { stop(); step = position = 0; render(); };
+$("prev").onclick = () => { stop(); move(-1); };
+$("next").onclick = () => { stop(); move(1); };
+$("play").onclick = () => {
+  if (timer) { stop(); render(); return; }
+  if (step === last && position === words.length - 1) step = position = 0;
+  timer = setInterval(() => move(1), 3600);
+  move(1);
+};
+render();
+</script>
+</body>
+</html>

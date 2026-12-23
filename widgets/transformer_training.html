@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformer の学習 ― 正解の確率と損失</title>
+<link rel="stylesheet" href="attention.css">
+<script defer src="attention-layout.js"></script>
+<style>
+  body { max-width: 850px; font-variant-numeric: tabular-nums; }
+  h2 { font-size: 19px; margin: 0 0 8px; line-height: 1.5; }
+  .bar button { flex: 1 0 auto; }
+  #pairs { display: grid; grid-template-columns: 4em repeat(5,minmax(0,1fr)); gap: 4px; }
+  #pairs > div, #pairs button { display: grid; grid-template-rows: 30px 30px 30px; align-items: center; }
+  #pairs > div { font-size: 15px; padding: 4px 0; color: #455c72; }
+  #pairs button { font-size: 16px; padding: 3px 0; background: white; }
+  #pairs button[aria-pressed=true] { background: #edf6ff; color: #184f77; border-color: #184f77; box-shadow: inset 0 0 0 1px #184f77; }
+  #pairs .future { background: repeating-linear-gradient(-45deg,#eef1f5 0 4px,#f8fafc 4px 8px); color: #576778; }
+  #pairs strong { color: #076655; }
+  #pairs small { font-size: 15px; }
+  #context { margin: 6px 0 12px; font-size: 16px; color: #344e69; }
+  .detail { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; align-items: start; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { padding: 3px 4px; text-align: right; border-bottom: 1px solid #dee6ed; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: #475d73; font-weight: 500; }
+  .target { color: #075e50; font-weight: bold; background: #e1f5ef; }
+  .prob { width: 43%; }
+  .prob div { display: grid; grid-template-columns: 1fr 4em; align-items: center; }
+  .track { background: #e5ecf4; border-radius: 3px; }
+  .track i { display: block; background: #839db7; height: 9px; border-radius: 3px; }
+  .target i { background: #168472; }
+  .summary { background: #f3f7fb; padding: 10px 12px; border-radius: 9px; font-size: 15px; }
+  #loss { font-size: 22px; color: #184f77; }
+  #curve { display: block; width: 100%; height: 75px; margin-block: 5px; }
+  .ends, .controls { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .controls { flex-wrap: wrap; margin-top: 12px; }
+  .controls button { flex: 1; white-space: nowrap; }
+  #update { background: #10685b; color: white; border-color: #10685b; }
+  #note { margin-top: 12px; }
+  .formula { font-family: Georgia, serif; font-size: 18px; }
+  footer { font-size: 14px; color: #52667b; padding-top: 7px; }
+  @media (max-width: 585px) {
+    .detail { grid-template-columns: 1fr; gap: 10px; }
+    #pairs { grid-template-columns: 3em repeat(5,minmax(0,1fr)); gap: 2px; }
+    #pairs button, #pairs small, #pairs > div { font-size: clamp(11px,3.7vw,14px); }
+    .bar { display: grid; grid-template-columns: 1fr 1fr; }
+    #curve { height: 55px; }
+    .controls button { font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+<h2>「私は学生です」を I am a student と訳すには？</h2>
+<div class="bar" id="stages" role="group" aria-label="学習の流れ">
+  <button>① 入力と正解</button>
+  <button>② 予測確率</button>
+  <button>③ 交差エントロピー</button>
+  <button>④ 逆伝播と更新</button>
+</div>
+<div id="pairs" role="group" aria-label="予測する位置">
+  <div><span>入力</span><span>正解</span><span>損失</span></div>
+</div>
+<div id="context"></div>
+<div class="detail">
+  <table aria-label="選んだ位置での予測と正解">
+    <thead><tr><th>候補</th><th>ロジット</th><th class="prob">予測確率</th><th>正解</th></tr></thead>
+    <tbody id="dist"></tbody>
+  </table>
+  <div class="summary">
+    <div class="ends"><span>平均損失</span><strong id="loss"></strong></div>
+    <svg id="curve" role="img" aria-label="更新回数と平均損失" viewBox="0 0 260 75" preserveAspectRatio="none">
+      <path d="M5 4V70H255 M5 37H255" fill="none" stroke="#c8d7e4"/>
+      <polyline id="history" fill="none" stroke="#14796d" stroke-width="2.6" vector-effect="non-scaling-stroke"/>
+      <circle id="point" r="4" fill="#14796d"/>
+    </svg>
+    <div class="ends"><span>初期値 <span id="initial"></span></span><span id="count"></span></div>
+    <div class="controls">
+      <button id="update">1回更新</button>
+      <button id="ten">10回更新</button>
+      <button id="reset">リセット</button>
+    </div>
+  </div>
+</div>
+<div id="note" aria-live="polite"></div>
+<footer>計算例ではデコーダの出力を固定し、6語を候補とする最後の線形層だけを学習します。通常はエンコーダやデコーダにも勾配を伝えます。</footer>
+<script>
+const $ = id => document.getElementById(id);
+const vocab = ["a", "am", "I", "thanks", "student", "<eos>"];
+const targets = [2, 1, 0, 4, 5];
+const inputs = ["<bos>", ...targets.slice(0, -1).map(i => vocab[i])];
+// Five fixed decoder states. The last component accounts for the bias.
+const states = [[1,0,0,0,1],[0,1,0,0,1],[0,0,1,0,1],[0,0,0,1,1],[-1,-1,-1,-1,1]];
+const eta = 0.8;
+let W, predictions, losses, historyValues;
+let selected = 3, stage = 0;
+const stages = [...$("stages").children];
+const positions = targets.map((id,i) => {
+  const button = document.createElement("button");
+  button.innerHTML = "<span></span><strong></strong><small></small>";
+  button.children[0].textContent = inputs[i];
+  button.children[1].textContent = vocab[id];
+  button.setAttribute("aria-label", (i+1) + "番目の正解 " + vocab[id]);
+  button.onclick = () => { selected = i; render(); };
+  $("pairs").append(button);
+  return button;
+});
+const rows = vocab.map(word => {
+  const row = $("dist").insertRow();
+  row.innerHTML = '<td></td><td></td><td class="prob"><div><span class="track"><i></i></span><span></span></div></td><td></td>';
+  row.cells[0].textContent = word;
+  return row;
+});
+function forward() {
+  predictions = states.map(h => {
+    const logits = W.map(w => w.reduce((sum,x,d) => sum + x*h[d], 0));
+    const max = Math.max(...logits);
+    const exp = logits.map(x => Math.exp(x-max));
+    const sum = exp.reduce((a,b) => a+b);
+    return {logits, p:exp.map(x => x/sum)};
+  });
+  losses = predictions.map(({p},i) => -Math.log(p[targets[i]]));
+  historyValues.push(losses.reduce((a,b) => a+b) / targets.length);
+}
+function update(n) {
+  for (let k=0; k<n; k++) {
+    // dL/dW = mean over positions of (p - y) h^T.
+    W = W.map((row,j) => row.map((w,d) => {
+      const grad = states.reduce((sum,h,i) =>
+        sum + (predictions[i].p[j] - Number(targets[i] === j)) * h[d], 0);
+      return w - eta * grad / states.length;
+    }));
+    forward();
+  }
+  stage = 3;
+  render();
+}
+function reset() {
+  // Equal initial distribution across positions, with the probabilities in the first figure.
+  W = [0.2,0.2,0.1,0.2,0.2,0.1].map(p => [0,0,0,0,Math.log(p)]);
+  historyValues = [];
+  stage = 0;
+  forward();
+  render();
+}
+function plot() {
+  const n = historyValues.length - 1;
+  const xy = historyValues.map((v,i) => [5+250*i/Math.max(n,1),70-65*v/historyValues[0]]);
+  $("history").setAttribute("points",xy.join(" "));
+  $("point").setAttribute("cx",xy[n][0]);
+  $("point").setAttribute("cy",xy[n][1]);
+  $("initial").textContent = historyValues[0].toFixed(3);
+  $("loss").textContent = historyValues[n].toFixed(3);
+  $("count").textContent = n + "回更新";
+  $("reset").disabled = n === 0;
+}
+function render() {
+  const {logits,p} = predictions[selected];
+  const id = targets[selected], word = vocab[id], prob = p[id];
+  stages.forEach((b,i) => b.setAttribute("aria-pressed",i===stage));
+  positions.forEach((b,i) => {
+    b.setAttribute("aria-pressed",i===selected);
+    b.children[0].classList.toggle("future",i>selected);
+    b.lastChild.textContent = losses[i].toFixed(3);
+  });
+  $("context").textContent = "参照できる訳文側の入力　" + inputs.slice(0,selected+1).join(" ") + "　→　正解は「" + word + "」";
+  rows.forEach((row,j) => {
+    row.classList.toggle("target",j===id);
+    row.cells[1].textContent = logits[j].toFixed(2);
+    row.querySelector("i").style.width = (100*p[j])+"%";
+    row.querySelector(".prob div span:last-child").textContent = (100*p[j]).toFixed(1)+"%";
+    row.cells[3].textContent = Number(j===id);
+  });
+  plot();
+  const notes = [
+    ["正解を一語ずらして入力する理由",
+     "学習中は、正解の訳文の先頭に <bos> を置き、全体を一語分右にずらします。「"+inputs[selected]+"」の位置で予測するのは、次の「"+word+"」です。" + (selected === targets.length-1 ? "最後の位置では訳文全体を参照し、文の終わりを予測します。" : "斜線の位置はマスクされるので、5か所を同時に計算しても先の語は見えません。")],
+    ["「"+word+"」に何％の確率を割り当てた？",
+     "線形層が出した6つのスコアを softmax に通すと、合計が1の確率になります。正解の列で1がつくのは「"+word+"」だけです。今のモデルがこの語に割り当てた確率は "+(100*prob).toFixed(1)+"% です。",
+     "pⱼ = exp(zⱼ) / Σₖ exp(zₖ)"],
+    ["正解の確率が低いほど、損失は大きくなる",
+     "この位置の損失は、正解の確率の自然対数にマイナスをつけた値です。5か所の損失を足して5で割ったものが、グラフの平均損失です。",
+     "−ln("+prob.toFixed(4)+") ≈ "+losses[selected].toFixed(3)],
+    ["予測のずれから、重みをどう直す？",
+     "逆伝播では、損失が各重みにどれだけ敏感かを表す勾配を求めます。次に、勾配とは逆の向きに重みを少し動かします。この例では5か所の平均損失を使い、学習率を "+eta+" に固定しています。",
+     "W ← W − "+eta+" × ∂L/∂W"]
+  ];
+  const [title,body,formula] = notes[stage];
+  const heading = document.createElement("b");
+  heading.textContent = title;
+  $("note").replaceChildren(heading,body);
+  if (formula) {
+    const eq = document.createElement("div");
+    eq.className = "formula";
+    eq.textContent = formula;
+    $("note").append(eq);
+  }
+}
+stages.forEach((b,i) => b.onclick = () => { stage = i; render(); });
+$("update").onclick = () => update(1);
+$("ten").onclick = () => update(10);
+$("reset").onclick = reset;
+reset();
+</script>
+</body>
+</html>
